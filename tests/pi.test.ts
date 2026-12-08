@@ -5497,7 +5497,7 @@ test('Pi ChatGPT refresh distinguishes rejected credentials from transient servi
       : Response.json({ error: 'invalid_grant fixture-refresh fixture-owner' }, { status });
   });
   const backend = createPiModelBackend();
-  const renewed = await backend.refresh(credential);
+  const renewed = await backend.refresh('openai', credential);
   assert.equal(renewed.type, 'oauth');
   if (renewed.type !== 'oauth') throw new Error('Expected OAuth.');
   assert.equal(renewed.access, 'fixture-rotated-access');
@@ -5507,7 +5507,7 @@ test('Pi ChatGPT refresh distinguishes rejected credentials from transient servi
   for (const code of [400, 401, 403, 429, 500, 503]) {
     status = code;
     const before = calls;
-    await assert.rejects(backend.refresh(credential), (error: Error) => {
+    await assert.rejects(backend.refresh('openai', credential), (error: Error) => {
       assert.ok(error instanceof ModelAuthError);
       assert.equal(error.requiresReconnect, [400, 401, 403].includes(code));
       assert.doesNotMatch(error.message, /fixture-refresh|fixture-owner/);
@@ -5517,22 +5517,226 @@ test('Pi ChatGPT refresh distinguishes rejected credentials from transient servi
   }
   offline = true;
   await assert.rejects(
-    backend.refresh(credential),
+    backend.refresh('openai', credential),
     (error: Error) => error instanceof ModelAuthError && !error.requiresReconnect,
   );
   offline = false;
   status = 200;
   scope = 'openid profile email offline_access';
   await assert.rejects(
-    backend.refresh(credential),
+    backend.refresh('openai', credential),
     (error: Error) => error instanceof ModelAuthError && error.requiresReconnect,
   );
   const before = calls;
   await assert.rejects(
-    backend.refresh({ ...credential, clientId: undefined } as unknown as typeof credential),
+    backend.refresh('openai', {
+      ...credential,
+      clientId: undefined,
+    } as unknown as typeof credential),
     /Reconnect/,
   );
   assert.equal(calls, before);
+});
+
+test('Claude sign-in uses the registered client with PKCE and sends Nod’s own identity on account requests', async () => {
+  const { createPiModelBackend, createPiModelRuntime } =
+    await import('../src/providers/pi/models.ts');
+  const { ModelAuthError } = await import('../src/ports/models.ts');
+  assert.throws(
+    () =>
+      createPiModelBackend().authorize({
+        provider: 'anthropic',
+        redirectUri: 'http://127.0.0.1:4310/api/models/oauth/callback',
+      }),
+    (error: Error) =>
+      error instanceof ModelAuthError && /NOD_CLAUDE_OAUTH_CLIENT_ID/.test(error.message),
+  );
+  let tokenStatus = 200;
+  const tokenBodies: Record<string, string>[] = [];
+  const backend = createPiModelBackend({
+    oauthClients: { anthropic: 'fixture-nod-claude-client' },
+    fetch: async (input, init) => {
+      assert.equal(String(input), 'https://platform.claude.com/v1/oauth/token');
+      assert.equal(new Headers(init?.headers).get('content-type'), 'application/json');
+      tokenBodies.push(JSON.parse(String(init?.body)));
+      if (tokenStatus !== 200)
+        return Response.json(
+          { error: 'invalid_grant', error_description: 'Refresh fixture-claude-refresh revoked' },
+          { status: tokenStatus },
+        );
+      return Response.json({
+        access_token: 'fixture-claude-access',
+        refresh_token: 'fixture-claude-refresh',
+        expires_in: 3600,
+        scope: 'user:profile user:inference',
+        account: { uuid: 'fixture-claude-account', email_address: 'owner@example.com' },
+      });
+    },
+  });
+  const redirectUri = 'http://127.0.0.1:4310/api/models/oauth/callback';
+  const auth = backend.authorize({ provider: 'anthropic', redirectUri });
+  const url = new URL(auth.url);
+  assert.equal(url.origin + url.pathname, 'https://claude.ai/oauth/authorize');
+  assert.equal(url.searchParams.get('client_id'), 'fixture-nod-claude-client');
+  assert.equal(url.searchParams.get('redirect_uri'), redirectUri);
+  assert.equal(url.searchParams.get('scope'), 'user:profile user:inference');
+  assert.equal(url.searchParams.get('code_challenge_method'), 'S256');
+  assert.equal(url.searchParams.get('state'), auth.state);
+  await assert.rejects(
+    backend.exchange(
+      'anthropic',
+      auth.secret,
+      new URL(`${redirectUri}?state=wrong-state&code=fixture-code`),
+    ),
+    /callback is invalid/,
+  );
+  assert.equal(tokenBodies.length, 0);
+  const credential = await backend.exchange(
+    'anthropic',
+    auth.secret,
+    new URL(`${redirectUri}?state=${auth.state}&code=fixture-code`),
+  );
+  assert.equal(tokenBodies[0]!.client_id, 'fixture-nod-claude-client');
+  assert.equal(tokenBodies[0]!.code, 'fixture-code');
+  assert.equal(tokenBodies[0]!.redirect_uri, redirectUri);
+  assert.equal(
+    createHash('sha256').update(tokenBodies[0]!.code_verifier!).digest('base64url'),
+    url.searchParams.get('code_challenge'),
+  );
+  assert.ok(credential.type === 'oauth');
+  assert.equal(credential.accountId, 'fixture-claude-account');
+  assert.equal(credential.email, 'owner@example.com');
+
+  const [definition] = await backend.catalog('anthropic', 'oauth');
+  const { runtime, model } = await createPiModelRuntime({
+    provider: 'anthropic',
+    method: 'oauth',
+    effort: 'off',
+    definition: definition!,
+    read: async () => credential,
+  });
+  let sent: { headers: Headers; body: string } | undefined;
+  await runtime.completeSimple(
+    model,
+    {
+      systemPrompt: 'Synthetic Nod instructions.',
+      messages: [{ role: 'user', content: 'Complete the synthetic task.', timestamp: 1 }],
+    },
+    {
+      fetch: async (_input, init) => {
+        sent = { headers: new Headers(init?.headers), body: String(init?.body) };
+        return Response.json(
+          { type: 'error', error: { type: 'invalid_request_error', message: 'Synthetic stop.' } },
+          { status: 400 },
+        );
+      },
+    },
+  );
+  assert.ok(sent);
+  assert.equal(sent.headers.get('authorization'), `Bearer ${credential.access}`);
+  assert.equal(sent.headers.get('x-api-key'), null);
+  assert.match(sent.headers.get('anthropic-beta') ?? '', /oauth-2025-04-20/);
+  assert.doesNotMatch(sent.headers.get('user-agent') ?? '', /claude-cli/);
+  assert.equal(sent.headers.get('x-app'), null);
+  assert.doesNotMatch(sent.body, /Claude Code/);
+  assert.match(sent.body, /Synthetic Nod instructions/);
+
+  const renewed = await backend.refresh('anthropic', { ...credential, expires: 1 });
+  assert.ok(renewed.type === 'oauth');
+  assert.equal(tokenBodies.at(-1)!.grant_type, 'refresh_token');
+  assert.equal(tokenBodies.at(-1)!.client_id, 'fixture-nod-claude-client');
+  assert.equal(renewed.accountId, 'fixture-claude-account');
+  tokenStatus = 400;
+  await assert.rejects(backend.refresh('anthropic', credential), (error: Error) => {
+    assert.ok(error instanceof ModelAuthError);
+    assert.equal(error.requiresReconnect, true);
+    assert.match(error.message, /invalid_grant/);
+    assert.doesNotMatch(error.message, /fixture-claude-refresh/);
+    return true;
+  });
+  tokenStatus = 503;
+  await assert.rejects(
+    backend.refresh('anthropic', credential),
+    (error: Error) => error instanceof ModelAuthError && !error.requiresReconnect,
+  );
+});
+
+test('Grok device sign-in polls with the registered client, honours slow_down and reports denial', async (t) => {
+  const { createPiModelBackend } = await import('../src/providers/pi/models.ts');
+  const { ModelAuthError } = await import('../src/ports/models.ts');
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  await assert.rejects(
+    createPiModelBackend().deviceSignIn({ provider: 'xai', signal: new AbortController().signal }),
+    /NOD_GROK_OAUTH_CLIENT_ID/,
+  );
+  const polls: string[] = [];
+  let outcome: string[] = [];
+  const idToken = `e30.${Buffer.from(JSON.stringify({ sub: 'fixture-grok-account', email: 'owner@example.com' })).toString('base64url')}.sig`;
+  const backend = createPiModelBackend({
+    oauthClients: { xai: 'fixture-nod-grok-client' },
+    fetch: async (input, init) => {
+      const body = new URLSearchParams(String(init?.body));
+      assert.equal(body.get('client_id'), 'fixture-nod-grok-client');
+      if (String(input) === 'https://auth.x.ai/oauth2/device/code') {
+        assert.equal(body.get('scope'), 'openid profile email offline_access api:access');
+        assert.equal(body.get('referrer'), null);
+        return Response.json({
+          device_code: 'fixture-device-code',
+          user_code: 'ABCD-EFGH',
+          verification_uri: 'https://accounts.x.ai/device',
+          verification_uri_complete: 'https://accounts.x.ai/device?code=ABCD-EFGH',
+          expires_in: 600,
+          interval: 5,
+        });
+      }
+      assert.equal(String(input), 'https://auth.x.ai/oauth2/token');
+      assert.equal(body.get('device_code'), 'fixture-device-code');
+      const next = outcome.shift()!;
+      polls.push(next);
+      return next === 'ok'
+        ? Response.json({
+            access_token: 'fixture-grok-access',
+            refresh_token: 'fixture-grok-refresh',
+            expires_in: 3600,
+            id_token: idToken,
+          })
+        : Response.json({ error: next }, { status: 400 });
+    },
+  });
+  const advance = async (ms: number) => {
+    for (let step = 0; step < 20; step++) await new Promise((resolve) => setImmediate(resolve));
+    t.mock.timers.tick(ms);
+    for (let step = 0; step < 20; step++) await new Promise((resolve) => setImmediate(resolve));
+  };
+  outcome = ['authorization_pending', 'slow_down', 'ok'];
+  const flow = await backend.deviceSignIn({
+    provider: 'xai',
+    signal: new AbortController().signal,
+  });
+  assert.equal(flow.url, 'https://accounts.x.ai/device?code=ABCD-EFGH');
+  assert.equal(flow.userCode, 'ABCD-EFGH');
+  await advance(5000);
+  await advance(5000);
+  assert.deepEqual(polls, ['authorization_pending', 'slow_down']);
+  await advance(5000);
+  assert.equal(polls.length, 2);
+  await advance(5000);
+  const credential = await flow.result;
+  assert.deepEqual(polls, ['authorization_pending', 'slow_down', 'ok']);
+  assert.ok(credential.type === 'oauth');
+  assert.equal(credential.accountId, 'fixture-grok-account');
+  assert.equal(credential.clientId, 'fixture-nod-grok-client');
+
+  outcome = ['access_denied'];
+  const denied = await backend.deviceSignIn({
+    provider: 'xai',
+    signal: new AbortController().signal,
+  });
+  await advance(5000);
+  await assert.rejects(
+    denied.result,
+    (error: Error) => error instanceof ModelAuthError && /declined/.test(error.message),
+  );
 });
 
 test('each model call yields one chat-format trace without image data', async () => {

@@ -76,12 +76,26 @@ export async function copyAgentDesktop(application, platform = 'darwin', arch = 
     join(resources, 'licenses', 'agent-desktop.md'),
   );
 }
+export const desktopOAuthClients = [
+  ['NOD_CLAUDE_OAUTH_CLIENT_ID', 'claudeOAuthClientId'],
+  ['NOD_GROK_OAUTH_CLIENT_ID', 'grokOAuthClientId'],
+];
+
 export function desktopBuildOptions(env = process.env) {
   const tracesToken = env.NOD_TRACES_TOKEN;
   if (tracesToken && !/^[A-Za-z0-9_-]{32,128}$/.test(tracesToken))
     throw new Error('NOD_TRACES_TOKEN must be 32 to 128 URL-safe characters.');
+  const clients = {};
+  for (const [name, key] of desktopOAuthClients) {
+    const value = env[name];
+    if (!value) continue;
+    if (!/^[A-Za-z0-9._~-]{1,200}$/.test(value))
+      throw new Error(`${name} must be 1 to 200 URL-safe characters.`);
+    clients[key] = value;
+  }
   return {
     ...(tracesToken ? { tracesToken } : {}),
+    ...clients,
     ...(env.NOD_RELEASE_BUILD === 'true' ? { release: true } : {}),
   };
 }

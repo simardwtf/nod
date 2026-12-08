@@ -47,6 +47,16 @@ export type ModelProvider = (typeof apiKeyConnectionProviders)[number] | 'bifros
 export const usesServerAddress = (provider: ModelProvider) =>
   provider === 'compatible' || provider === 'bifrost';
 export type ModelMethod = 'api_key' | 'subscription' | 'oauth';
+export const modelSignInProviders = ['openai', 'openrouter', 'anthropic', 'xai'] as const;
+export type ModelSignInProvider = (typeof modelSignInProviders)[number];
+export type AccountSignInProvider = 'anthropic' | 'xai';
+export const accountSignInNames = {
+  anthropic: 'Claude',
+  xai: 'Grok',
+} as const satisfies Record<AccountSignInProvider, string>;
+export function accountSignIn(provider: ModelProvider): provider is AccountSignInProvider {
+  return Object.hasOwn(accountSignInNames, provider);
+}
 export type ModelEffort = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
 export const openAIRegions = {
@@ -290,6 +300,7 @@ export interface ModelsResponse {
   backups: ModelSelection[];
   light: ModelSelection | null;
   unpricedPreparationModel?: string;
+  signIn: Record<AccountSignInProvider, boolean>;
 }
 
 export interface ModelWorkspace {
@@ -502,9 +513,10 @@ export const cloudflareAccountPattern = /^[a-f0-9]{32}$/i;
 export const cloudflareGatewayPattern = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
 export function modelSource(connection: Pick<ModelConnection, 'provider' | 'method'>) {
-  return connection.method === 'subscription'
-    ? 'ChatGPT plan'
-    : connection.provider === 'openai' || connection.provider === 'anthropic'
-      ? `${modelProviderNames[connection.provider]} API`
-      : modelProviderNames[connection.provider];
+  if (connection.method === 'subscription') return 'ChatGPT plan';
+  if (connection.method === 'oauth' && accountSignIn(connection.provider))
+    return `${accountSignInNames[connection.provider]} account`;
+  return connection.provider === 'openai' || connection.provider === 'anthropic'
+    ? `${modelProviderNames[connection.provider]} API`
+    : modelProviderNames[connection.provider];
 }

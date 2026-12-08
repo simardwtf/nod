@@ -36,11 +36,13 @@ import type {
   ModelCatalogFailure,
 } from '../../ports/models.ts';
 import {
+  accountSignIn,
   bedrockRegionPattern,
   boundedPrice,
   modelPricingSignature,
   modelProviders,
   modelProviderNames,
+  type AccountSignInProvider,
   type ModelProvider,
   type ModelMethod,
   usesServerAddress,
@@ -64,6 +66,13 @@ import {
   discoveryCause,
   nativeCatalog,
 } from './model-catalog.ts';
+import {
+  accountCredential,
+  accountCredentialSchema,
+  accountReconnect,
+  claudeOAuth,
+  createAccountSignIn,
+} from './account-sign-in.ts';
 
 const reconnectChatGpt = `Reconnect your ChatGPT account in ${appPages['/settings/models']}.`;
 
@@ -321,8 +330,14 @@ function lmStudioModel(model: z.infer<typeof lmStudioModelSchema>) {
   };
 }
 
-export function createPiModelBackend(options: { fetch?: typeof fetch } = {}): ModelBackend {
+export function createPiModelBackend(
+  options: {
+    fetch?: typeof fetch;
+    oauthClients?: Partial<Record<AccountSignInProvider, string | undefined>>;
+  } = {},
+): ModelBackend {
   const request = options.fetch ?? nodFetch;
+  const accounts = createAccountSignIn({ request, clients: options.oauthClients ?? {} });
   let catalogRuntime: Promise<ModelRuntime> | undefined;
   const runtime = () =>
     (catalogRuntime ??= ModelRuntime.create({
@@ -934,19 +949,40 @@ export function createPiModelBackend(options: { fetch?: typeof fetch } = {}): Mo
       if (provider === 'azure') return azureCatalog(local, credential);
       const router =
         provider === 'openrouter' || provider === 'hostinger' ? routers[provider] : undefined;
+      if (provider === 'xai' && method === 'oauth') {
+        const account = accountCredential('xai', credential);
+        try {
+          return (
+            await nativeCatalog(provider, local, { type: 'api_key', key: account.access }, request)
+          ).map(definition);
+        } catch (error) {
+          if (error instanceof ModelAuthError)
+            throw new ModelAuthError(`${error.message} ${accountReconnect('xai')}`, true);
+          throw error;
+        }
+      }
       if (provider !== 'openai' && provider !== 'anthropic' && !router)
         return (await nativeCatalog(provider, local, credential, request)).map(definition);
       if (credential.type !== 'api_key' && credential.type !== 'oauth')
         throw new Error('This model connection is unavailable.');
       if (method === 'subscription') chatgptCredential(credential);
+      const claudeAccount =
+        provider === 'anthropic' && method === 'oauth'
+          ? accountCredential('anthropic', credential)
+          : undefined;
       const key = credential.type === 'api_key' ? credential.key : credential.access;
       const url = router
         ? `${router.baseUrl}/models`
         : provider === 'anthropic'
           ? 'https://api.anthropic.com/v1/models?limit=1000'
           : `${method === 'api_key' && credential.type === 'api_key' ? openAIBaseUrl(credential.region) : resource}/models`;
-      const headers: Record<string, string> =
-        provider === 'anthropic'
+      const headers: Record<string, string> = claudeAccount
+        ? {
+            Authorization: `Bearer ${key}`,
+            'anthropic-version': '2023-06-01',
+            'anthropic-beta': claudeOAuth.beta,
+          }
+        : provider === 'anthropic'
           ? {
               'x-api-key': key,
               'anthropic-version': '2023-06-01',
@@ -957,6 +993,14 @@ export function createPiModelBackend(options: { fetch?: typeof fetch } = {}): Mo
           : { Authorization: `Bearer ${key}` };
       const accepted = async (response: Response) => {
         if (provider === 'openai' && method === 'api_key') return response;
+        if (claudeAccount && response.status === 401) {
+          await response.body?.cancel();
+          throw new ModelAuthError(accountReconnect('anthropic'), true);
+        }
+        if (claudeAccount && [400, 403, 404].includes(response.status))
+          throw new ModelAuthError(
+            (await modelServiceError(response, 'Claude model discovery', [key])).message,
+          );
         if (provider === 'anthropic' && response.status === 400) {
           await response.body?.cancel();
           throw new AnthropicBadRequest(
@@ -1105,7 +1149,10 @@ export function createPiModelBackend(options: { fetch?: typeof fetch } = {}): Mo
           } as Model<Api>);
         });
     },
-    authorize({ redirectUri }) {
+    signInConfigured: (provider) => accounts.configured(provider),
+    deviceSignIn: ({ signal }) => accounts.deviceSignIn(signal),
+    authorize({ provider, redirectUri }) {
+      if (provider === 'anthropic') return accounts.authorize(redirectUri);
       const state = random();
       const verifier = random();
       const challenge = createHash('sha256').update(verifier).digest('base64url');
@@ -1119,7 +1166,8 @@ export function createPiModelBackend(options: { fetch?: typeof fetch } = {}): Mo
       }).toString();
       return { url: url.toString(), state, secret: { state, verifier, redirectUri } };
     },
-    async exchange(_provider, secret, callback) {
+    async exchange(provider, secret, callback) {
+      if (provider === 'anthropic') return accounts.exchange(secret, callback);
       const s = z
         .object({ state: z.string(), verifier: z.string(), redirectUri: z.string() })
         .parse(secret);
@@ -1146,8 +1194,9 @@ export function createPiModelBackend(options: { fetch?: typeof fetch } = {}): Mo
       );
       return { type: 'api_key', key: result.key };
     },
-    async refresh(credential) {
+    async refresh(provider, credential) {
       if (credential.type !== 'oauth') return credential;
+      if (accountSignIn(provider)) return accounts.refresh(provider, credential);
       const current = chatgptCredential(credential);
       try {
         const token = await tokens(
@@ -1247,9 +1296,10 @@ export async function createPiModelRuntime(
 ) {
   const subscription = access.method === 'subscription';
   const provider = access.provider;
+  const account = access.method === 'oauth' && accountSignIn(provider) ? provider : undefined;
   const reconnect = async (credential?: ModelCredential) => {
     await access.needsReconnect?.(credential);
-    return new ModelAuthError(reconnectChatGpt, true);
+    return new ModelAuthError(account ? accountReconnect(account) : reconnectChatGpt, true);
   };
   if (
     subscription &&
@@ -1260,6 +1310,7 @@ export async function createPiModelRuntime(
   )
     throw await reconnect();
   const secrets = new Set<string>();
+  const accountTokens = new Map<string, string>();
   const credentials: CredentialStore = {
     async read(providerId): ReturnType<CredentialStore['read']> {
       if (providerId !== provider) return undefined;
@@ -1271,6 +1322,18 @@ export async function createPiModelRuntime(
         const value = parsed.data;
         for (const secret of [value.access, value.refresh, value.idToken]) secrets.add(secret);
         return { type: 'oauth', access: value.access, refresh: '', expires: value.expires };
+      }
+      if (account) {
+        const parsed = accountCredentialSchema.safeParse(credential);
+        if (!parsed.success) throw await reconnect(credential);
+        const value = parsed.data;
+        for (const secret of [value.access, value.refresh, value.idToken ?? ''])
+          if (secret) secrets.add(secret);
+        if (account === 'xai') return { type: 'api_key', key: value.access };
+        const key = `nod-claude-account-${randomUUID()}`;
+        if (accountTokens.size >= 64) accountTokens.delete(accountTokens.keys().next().value!);
+        accountTokens.set(key, value.access);
+        return { type: 'api_key', key };
       }
       if (credential.type === 'oauth')
         throw new Error('The selected model connection is unavailable.');
@@ -1396,6 +1459,7 @@ export async function createPiModelRuntime(
       access.provider === 'cloudflare-workers-ai' ||
       access.provider === 'cloudflare-ai-gateway' ||
       (access.provider === 'openai' && !subscription) ||
+      Boolean(account) ||
       Boolean(usage);
     const sent = audio?.context ?? context;
     const replay = usesServerAddress(access.provider)
@@ -1444,6 +1508,23 @@ export async function createPiModelRuntime(
               const headers = new Headers(init?.headers);
               if (headers.get('authorization') === `Bearer ${keyless}`)
                 headers.delete('authorization');
+              const accountToken = accountTokens.get(headers.get('x-api-key') ?? '');
+              if (accountToken) {
+                headers.delete('x-api-key');
+                headers.set('authorization', `Bearer ${accountToken}`);
+                headers.set(
+                  'anthropic-beta',
+                  [
+                    ...new Set([
+                      ...(headers.get('anthropic-beta') ?? '')
+                        .split(',')
+                        .map((feature) => feature.trim())
+                        .filter(Boolean),
+                      claudeOAuth.beta,
+                    ]),
+                  ].join(','),
+                );
+              }
               phase = 'request';
               const response = await (options?.fetch ?? nodFetch)(input, {
                 ...init,

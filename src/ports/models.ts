@@ -1,4 +1,5 @@
 import type {
+  AccountSignInProvider,
   ModelChoice,
   ModelProvider,
   ModelMethod,
@@ -20,7 +21,7 @@ export type ModelCredential =
       expires: number;
       accountId: string;
       clientId: string;
-      idToken: string;
+      idToken?: string;
       email?: string;
     };
 
@@ -101,15 +102,22 @@ export interface ModelBackend {
     method: ModelMethod,
     credential?: ModelCredential,
   ): Promise<ModelDefinition[]>;
-  authorize(input: { provider: 'openrouter'; redirectUri: string }): {
+  signInConfigured(provider: AccountSignInProvider): boolean;
+  authorize(input: { provider: 'openrouter' | 'anthropic'; redirectUri: string }): {
     url: string;
     state: string;
     secret: Record<string, unknown>;
   };
   exchange(
-    provider: 'openrouter',
+    provider: 'openrouter' | 'anthropic',
     secret: Record<string, unknown>,
     callback: URL,
   ): Promise<ModelCredential>;
-  refresh(credential: ModelCredential): Promise<ModelCredential>;
+  deviceSignIn(input: { provider: 'xai'; signal: AbortSignal }): Promise<{
+    url: string;
+    userCode: string;
+    state: string;
+    result: Promise<ModelCredential>;
+  }>;
+  refresh(provider: ModelProvider, credential: ModelCredential): Promise<ModelCredential>;
 }

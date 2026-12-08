@@ -3,6 +3,7 @@ import type {
   ModelConnection,
   ModelProvider,
   ModelSelection,
+  ModelSignInProvider,
   ModelsResponse,
   ModelWorkspace,
 } from '../../shared/models';
@@ -147,15 +148,41 @@ export function recommendedModel(source: ModelConnection) {
   return defaultModel(source.provider, source.models, source.method);
 }
 
+export const modelSignInClients = {
+  anthropic: { name: 'Claude', env: 'NOD_CLAUDE_OAUTH_CLIENT_ID' },
+  xai: { name: 'Grok', env: 'NOD_GROK_OAUTH_CLIENT_ID' },
+} as const;
+
+export type ModelSignInClient = keyof typeof modelSignInClients;
+
+export function modelSignInClient(provider: ModelProvider): provider is ModelSignInClient {
+  return Object.hasOwn(modelSignInClients, provider);
+}
+
+export function modelSignIn(models: ModelsResponse | null | undefined, provider: ModelProvider) {
+  if (provider === 'openai' || provider === 'openrouter') return 'ready';
+  if (!modelSignInClient(provider)) return 'none';
+  return models?.signIn[provider] ? 'ready' : 'unconfigured';
+}
+
+export function modelSignInSetupIssue(provider: ModelSignInClient) {
+  const client = modelSignInClients[provider];
+  return `${client.name} sign-in isn’t set up on this Nod server. Set ${client.env}.`;
+}
+
+export const modelSignInSetupDocs =
+  'https://github.com/simardwtf/nod/blob/main/docs/src/content/docs/deploy/configuration.md#model-sign-in';
+
 export function useModelSignIn(
   models: Models,
-  connected?: (provider: 'openai' | 'openrouter') => void,
+  connected?: (provider: ModelSignInProvider) => void,
 ) {
   const [pending, setPending] = useState(false);
   const [signIn, setSignIn] = useState<{
     url: string;
     attempt: string;
-    provider: 'openai' | 'openrouter';
+    provider: ModelSignInProvider;
+    userCode?: string;
   } | null>(null);
   const activeAttempt = useRef<string | null>(null);
   const mounted = useRef(true);
@@ -233,7 +260,7 @@ export function useModelSignIn(
       if (mounted.current) setPending(false);
     }
   }
-  async function connect(provider: 'openai' | 'openrouter', connectionId?: string) {
+  async function connect(provider: ModelSignInProvider, connectionId?: string) {
     if (pending || signIn) return;
     const desktop = desktopLinksAvailable();
     const popup = desktop ? null : window.open('about:blank', '_blank');
@@ -241,10 +268,10 @@ export function useModelSignIn(
     setPending(true);
     models.setError('');
     try {
-      const response = await post<{ url: string; attempt: string }>('/api/models/oauth', {
-        provider,
-        connectionId,
-      });
+      const response = await post<{ url: string; attempt: string; userCode?: string }>(
+        '/api/models/oauth',
+        { provider, connectionId },
+      );
       activeAttempt.current = response.attempt;
       if (!mounted.current) {
         await api(`/api/models/oauth/${response.attempt}`, { method: 'DELETE' });
@@ -253,7 +280,12 @@ export function useModelSignIn(
         return;
       }
       const url = connectionUrl(response.url, window.location.origin);
-      setSignIn({ url, attempt: response.attempt, provider });
+      setSignIn({
+        url,
+        attempt: response.attempt,
+        provider,
+        ...(response.userCode ? { userCode: response.userCode } : {}),
+      });
       if (desktop) await openConnection(url);
       else if (popup) popup.location.replace(url);
     } catch (cause) {

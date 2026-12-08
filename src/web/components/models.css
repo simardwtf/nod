@@ -267,6 +267,16 @@
 .model-sign-in > p {
   margin: 0 0 12px;
 }
+.model-sign-in-code {
+  display: block;
+  margin: 0 0 12px;
+  color: var(--foreground);
+  font-family: var(--font-mono);
+  font-size: 1.25rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  user-select: all;
+}
 .model-details {
   margin-top: 16px;
   font-size: var(--text-control);

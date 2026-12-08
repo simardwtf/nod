@@ -18,6 +18,17 @@ test('desktop release metadata keeps the trace token and release flag together',
     { tracesToken, release: true },
   );
   assert.throws(() => desktopBuildOptions({ NOD_TRACES_TOKEN: 'invalid token' }), /URL-safe/);
+  assert.deepEqual(
+    desktopBuildOptions({
+      NOD_CLAUDE_OAUTH_CLIENT_ID: 'synthetic-claude-client',
+      NOD_GROK_OAUTH_CLIENT_ID: 'synthetic-grok-client',
+    }),
+    { claudeOAuthClientId: 'synthetic-claude-client', grokOAuthClientId: 'synthetic-grok-client' },
+  );
+  assert.throws(
+    () => desktopBuildOptions({ NOD_GROK_OAUTH_CLIENT_ID: 'bad client"id' }),
+    /NOD_GROK_OAUTH_CLIENT_ID must be/,
+  );
 });
 
 test('Linux release bundle is checked and rejects changed or unrelated files', async (t) => {

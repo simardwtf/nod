@@ -3460,6 +3460,14 @@ async function startEngine({ database, signal }) {
   const tracesToken =
     typeof nodBuild?.tracesToken === 'string' ? nodBuild.tracesToken : process.env.NOD_TRACES_TOKEN;
   if (tracesToken) knownSecrets.add(tracesToken);
+  const oauthClients = Object.fromEntries(
+    [
+      ['NOD_CLAUDE_OAUTH_CLIENT_ID', nodBuild?.claudeOAuthClientId],
+      ['NOD_GROK_OAUTH_CLIENT_ID', nodBuild?.grokOAuthClientId],
+    ]
+      .map(([name, built]) => [name, typeof built === 'string' ? built : process.env[name]])
+      .filter(([, value]) => typeof value === 'string' && value),
+  );
   const analytics = await analyticsConfiguration().catch(() => ({ enabled: false }));
   const build = buildIdentity(nodBuild);
   const started = Date.now();
@@ -3469,6 +3477,7 @@ async function startEngine({ database, signal }) {
     BROWSER_CONTAINER: containers.browser,
     WORKSPACE_CONTAINER: containers.workspace,
     ...providerEnvironment,
+    ...oauthClients,
     NODE_ENV: 'production',
     PORT: String(port),
     NOD_DESKTOP: 'true',

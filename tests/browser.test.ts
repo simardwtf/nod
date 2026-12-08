@@ -6767,6 +6767,106 @@ describe('interface components', { concurrency: interfaceLanes }, () => {
     assert.equal(result.exitCode, 0, result.stderr || result.stdout);
   });
 
+  test('Claude and Grok model sign-in follow server setup, send the provider and keep the server reason', async () => {
+    const result = await runProcess(process.execPath, ['--import', 'tsx', '--input-type=module'], {
+      timeoutMs: 60_000,
+      input: String.raw`
+      import assert from 'node:assert/strict';
+      import { JSDOM } from 'jsdom';
+      const dom = new JSDOM('<!doctype html><div id="root"></div>', {
+        url: 'https://nod.fixture.invalid', pretendToBeVisual: true,
+      });
+      Object.assign(globalThis, {
+        window: dom.window, document: dom.window.document,
+        IS_REACT_ACT_ENVIRONMENT: true, localStorage: dom.window.localStorage,
+        getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
+        requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
+        cancelAnimationFrame: dom.window.cancelAnimationFrame.bind(dom.window),
+      });
+      for (const name of ['Node', 'Element', 'HTMLElement', 'HTMLInputElement', 'HTMLButtonElement',
+        'Event', 'KeyboardEvent', 'CustomEvent', 'MutationObserver', 'NodeFilter', 'DocumentFragment'])
+        globalThis[name] = dom.window[name];
+      Object.defineProperty(globalThis, 'navigator', { configurable: true, value: dom.window.navigator });
+      const opened = [];
+      window.open = () => { const popup = { opener: null, location: { replace(url) { opened.push(url); } }, close() { popup.closed = true; } }; return popup; };
+      const starts = [], cancelled = [];
+      let status = { status: 'waiting' };
+      const models = { connections: [], selection: null, routes: {}, backups: [], light: null, signIn: { anthropic: false, xai: true } };
+      globalThis.fetch = async (path, options = {}) => {
+        if (path === '/api/models') return Response.json(models);
+        if (path === '/api/models/oauth') {
+          const body = JSON.parse(options.body);
+          starts.push(body);
+          if (body.provider === 'anthropic')
+            return Response.json({ error: 'Claude sign-in isn’t set up on this Nod server. Set NOD_CLAUDE_OAUTH_CLIENT_ID.' }, { status: 400 });
+          return Response.json({ url: 'https://auth.fixture.invalid/device?user_code=SYNT-HETC', attempt: 'a'.repeat(43), userCode: 'SYNT-HETC' });
+        }
+        if (path.startsWith('/api/models/oauth/status/')) return Response.json(status);
+        if (path.startsWith('/api/models/oauth/') && options.method === 'DELETE') { cancelled.push(path); return Response.json(models); }
+        throw new Error('This fixture cannot use the network: ' + path);
+      };
+      const { createElement, act } = await import('react');
+      const { createRoot } = await import('react-dom/client');
+      const { ModelSettings } = await import('./src/web/components/models.tsx');
+      const { SettingsDraftContext } = await import('./src/web/components/settings-drafts.tsx');
+      const root = createRoot(document.querySelector('#root'));
+      const settle = async check => {
+        for (let i = 0; i < 300 && !check(); i++)
+          await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+        assert.ok(check(), 'Expected the sign-in interaction to settle');
+      };
+      const buttons = () => [...document.querySelectorAll('button')];
+      const button = text => buttons().find(item => item.textContent.trim() === text);
+      const provider = name => [...document.querySelectorAll('.model-provider-option')].find(item => item.querySelector('strong')?.textContent === name);
+      const choose = async name => {
+        await act(async () => button('Add connection').click());
+        await settle(() => provider(name));
+        await act(async () => provider(name).click());
+      };
+      try {
+        await act(async () => root.render(createElement(SettingsDraftContext.Provider, { value: () => () => {} }, createElement(ModelSettings))));
+        await settle(() => button('Add connection'));
+        await choose('Anthropic');
+        await settle(() => button('Use an API key'));
+        assert.equal(button('Sign in with Claude'), undefined);
+        assert.ok(document.querySelector('[role="dialog"] [role="status"]').textContent.includes('NOD_CLAUDE_OAUTH_CLIENT_ID'));
+        assert.equal(starts.length, 0);
+        await act(async () => document.querySelector('[role="dialog"]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+        await settle(() => !document.querySelector('[role="dialog"]'));
+        await choose('xAI');
+        await settle(() => button('Sign in with Grok'));
+        await act(async () => button('Sign in with Grok').click());
+        await settle(() => document.querySelector('[aria-label="Sign-in code"]'));
+        assert.deepEqual(starts, [{ provider: 'xai' }]);
+        assert.equal(document.querySelector('[aria-label="Sign-in code"]').textContent, 'SYNT-HETC');
+        assert.deepEqual(opened, ['https://auth.fixture.invalid/device?user_code=SYNT-HETC']);
+        assert.equal(document.querySelector('.model-sign-in details'), null);
+        status = { status: 'failed', error: 'xAI denied access: access_denied.' };
+        await settle(() => !document.querySelector('[aria-label="Sign-in code"]') && document.querySelector('[role="dialog"] [role="alert"]'));
+        assert.ok(document.querySelector('[role="dialog"] [role="alert"]').textContent.includes('xAI denied access: access_denied.'));
+        assert.ok(button('Sign in with Grok'));
+        models.signIn = { anthropic: true, xai: true };
+        status = { status: 'waiting' };
+        await act(async () => document.querySelector('[role="dialog"]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+        await settle(() => !document.querySelector('[role="dialog"]'));
+        await act(async () => root.render(createElement('div')));
+        await act(async () => root.render(createElement(SettingsDraftContext.Provider, { value: () => () => {} }, createElement(ModelSettings))));
+        await settle(() => button('Add connection'));
+        await choose('Anthropic');
+        await settle(() => button('Sign in with Claude'));
+        await act(async () => button('Sign in with Claude').click());
+        await settle(() => document.querySelector('[role="dialog"] [role="alert"]'));
+        assert.deepEqual(starts.at(-1), { provider: 'anthropic' });
+        assert.ok(document.querySelector('[role="dialog"] [role="alert"]').textContent.includes('Set NOD_CLAUDE_OAUTH_CLIENT_ID.'));
+      } finally {
+        await act(async () => root.unmount());
+        dom.window.close();
+      }
+    `,
+    });
+    assert.equal(result.exitCode, 0, result.stderr || result.stdout);
+  });
+
   test('UI analytics keep answer choices, the survey card and survey flag requests within their consent and account', async () => {
     const result = await runProcess(process.execPath, ['--import', 'tsx', '--input-type=module'], {
       timeoutMs: 60_000,

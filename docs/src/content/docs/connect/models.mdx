@@ -25,7 +25,7 @@ Select **Add connection** (or **Add** when you already have a connection), then 
 | ---------------------------------- | --------------------------------------------------------- | ---------------------------------------- |
 | Google Gemini                      | [AI Studio API key](https://aistudio.google.com/api-keys) | Gemini 4 Argon, medium effort            |
 | OpenAI / ChatGPT                   | API key or existing ChatGPT sign-in                       | GPT-6.2 Sol, medium effort               |
-| Anthropic                          | API key                                                   | Claude Opus 5.5, medium effort           |
+| Anthropic / Claude                 | API key or Claude sign-in                                 | Claude Opus 5.5, medium effort           |
 | OpenRouter                         | API key or browser sign-in                                | GPT-6.1 Sol, medium effort               |
 | Hostinger AI Router                | [hPanel API key](https://hpanel.hostinger.com/ai-router/) | Default Hostinger Model, medium effort   |
 | Google Vertex AI                   | Vertex API key                                            | Gemini 4 Argon, medium effort            |
@@ -36,7 +36,7 @@ Select **Add connection** (or **Add** when you already have a connection), then 
 | Bifrost                            | Gateway address and optional key                          | A model offered by the gateway           |
 | OpenAI-compatible                  | Server address and optional key                           | A model offered by the server            |
 
-Other providers include Ant Ling, Baseten, Cerebras, DeepSeek, Fireworks AI, Groq, Hugging Face, Kimi Coding China, Meta, MiniMax, Mistral, Moonshot AI, NVIDIA, OpenCode Zen and Go, Qwen Token Plan, Radius, Together AI, Vercel AI Gateway, xAI, Xiaomi MiMo and token plans, and Z.AI. The picker includes their supported regional variants.
+Other providers include Ant Ling, Baseten, Cerebras, DeepSeek, Fireworks AI, Groq, Hugging Face, Kimi Coding China, Meta, MiniMax, Mistral, Moonshot AI, NVIDIA, OpenCode Zen and Go, Qwen Token Plan, Radius, Together AI, Vercel AI Gateway, xAI, Xiaomi MiMo and token plans, and Z.AI. The picker includes their supported regional variants. xAI also offers Grok sign-in.
 
 When an account model list is available, Nod loads it. For services with only a bundled catalog, Nod saves the key and checks access on first use. Neither a catalog nor a saved key proves that your account has credit or permission to run every listed model.
 
@@ -48,7 +48,9 @@ New OpenAI and ChatGPT connections prefer GPT-6.2 Sol when OpenAI lists it for y
 Create a Gemini API key with your Google account in AI Studio. Nod recommends Gemini 4 Argon, which requires paid API access. Gemini 4 Carbon, Hydrogen and Neon are also in the picker when Google lists them for your key. Gemini 3.8 Flash is a lower-cost option with a [free tier](https://ai.google.dev/gemini-api/docs/pricing), subject to project quotas and availability. The model picker shows these access limits. The free tier has different data-use terms, so review Google's terms before sending private material.
 :::
 
-Google does not permit third-party assistants to reuse [Gemini CLI OAuth](https://geminicli.com/docs/resources/faq/). A Gemini app subscription is not a Nod sign-in option. Anthropic's [authentication conditions](https://code.claude.com/docs/en/legal-and-compliance) also require an API connection for Claude in Nod.
+Google does not permit third-party assistants to reuse [Gemini CLI OAuth](https://geminicli.com/docs/resources/faq/). A Gemini app subscription is not a Nod sign-in option.
+
+**Sign in with Claude** and **Sign in with Grok** use OAuth clients that Anthropic and xAI register for Nod. Nod never reuses another app's sign-in, such as Claude Code or the Grok CLI. Each option appears only when the server has its client ID. Otherwise Nod says that sign-in isn't set up on this server, and you can still connect an API key. Server operators can follow [Model sign-in](/deploy/configuration/#model-sign-in).
 
 ## Connect a service
 
@@ -115,7 +117,7 @@ ChatGPT sign-in listens on port `1455` where Nod's server runs, or on another fr
 
 <Steps>
 
-1. Choose **Anthropic**.
+1. Choose **Anthropic**, then **Use an API key**.
 2. Paste your key into **API key**.
 3. Select **Connect**.
 
@@ -124,6 +126,36 @@ ChatGPT sign-in listens on port `1455` where Nod's server runs, or on another fr
 Nod uses keys limited to one workspace directly. For other keys, Nod connects automatically when it finds exactly one workspace that accepts the key. If it finds several, choose a named **Workspace** and save again.
 
 If the connection fails because workspace discovery isn't available, **Enter workspace ID manually** appears. Enter the **Workspace ID (optional)** from [Anthropic's workspace settings](https://platform.claude.com/settings/workspaces), then save again. Your API key stays in the form while you choose. No environment variable is needed when connecting in Nod.
+
+</TabItem>
+<TabItem label="Claude">
+
+<Steps>
+
+1. Choose **Anthropic**, then **Sign in with Claude**.
+2. Sign in to Claude in the browser tab that opens, and allow Nod to use your account.
+3. Return to Nod. It connects as soon as Claude sends you back.
+
+</Steps>
+
+Nod signs in with Claude's authorization code flow and PKCE, using the client ID Anthropic registered for Nod. Claude sends the browser back to `/api/models/oauth/callback` on the address you opened Nod at. Claude accepts only addresses registered for Nod's client, so a self-hosted server needs its HTTPS address registered too. If Claude says the redirect address isn't allowed, ask the server operator to register it; pasting the callback address into Nod doesn't work around that.
+
+Usage through a Claude sign-in counts at the model's API price in **Usage**. The connection shows your Claude account's email when Claude shares it. If Claude rejects the saved sign-in, the connection shows **Needs attention**. Select **Reconnect** in **Manage** and sign in with the same account; reconnecting with a different account fails and keeps the old connection. To use another account, select **Add connection**.
+
+</TabItem>
+<TabItem label="Grok">
+
+<Steps>
+
+1. Choose **xAI**, then **Sign in with Grok**.
+2. Nod opens xAI's sign-in page and shows a code. Check that the page shows the same code, sign in, and approve Nod.
+3. Return to Nod. It connects once xAI confirms the approval.
+
+</Steps>
+
+Grok sign-in uses xAI's device authorization flow, so it needs no callback address and works the same on a remote server. If the page didn't open, select **Open sign-in** again. The code stops working when xAI's time limit runs out, or after 10 minutes in Nod; Nod then shows the reason and you can start again. If you deny access, Nod shows xAI's reason and saves nothing.
+
+Model requests go to the xAI API with your sign-in and count at the model's API price in **Usage**.
 
 </TabItem>
 <TabItem label="OpenRouter">
@@ -172,7 +204,7 @@ The key is separate from Google identity sign-in. Free-tier quotas can limit lon
 <Steps>
 
 1. Select **Add connection** or **Add**, then search for your provider.
-2. Open its key page if you need a key, then paste the key into the private field.
+2. Open its key page if you need a key, then paste the key into the private field. For xAI, select **Use an API key** first.
 3. Select **Save key** or **Connect**, then use the recommended model or choose another.
 
 </Steps>
@@ -266,7 +298,7 @@ All the models from your connections appear in one searchable list, grouped by c
 
 OpenRouter, Hostinger AI Router and Bifrost models show input and output token prices beside each model name, in USD per million tokens. Prices can wrap to the next line on small screens. The list identifies free tokens and prices that vary by model. A Bifrost model with a zero price shows **No price** instead. These are the rates from the last model list update. Actual charges can vary with routing, caching, context length, and extra services. See [OpenRouter's model pricing](https://openrouter.ai/docs/guides/overview/models#pricing-object) or Hostinger's rates in [hPanel's AI Router page](https://hpanel.hostinger.com/ai-router/).
 
-You can connect several accounts of one service, such as two ChatGPT accounts or a personal and a work API key. A ChatGPT connection shows the account's email. A key connection, including one an OpenRouter sign-in created, shows only the last four characters of a key longer than four characters. Shorter keys stay hidden. The model never sees this display value. Signing in again with an account you already connected, or adding the same key or server address to the same service again, updates that connection instead of adding another.
+You can connect several accounts of one service, such as two ChatGPT accounts or a personal and a work API key. A ChatGPT connection shows the account's email. A Claude or Grok connection shows the account's email when the service shares it, or **Claude account** or **Grok account** otherwise. A key connection, including one an OpenRouter sign-in created, shows only the last four characters of a key longer than four characters. Shorter keys stay hidden. The model never sees this display value. Signing in again with an account you already connected, or adding the same key or server address to the same service again, updates that connection instead of adding another.
 
 If your selected connection is removed or needs reconnecting, the next connection you add or reconnect in **Models** becomes your model. If only your model disappears from a working connection, Nod keeps your choice and asks you to choose another. Nod doesn't switch by itself after a failed request.
 

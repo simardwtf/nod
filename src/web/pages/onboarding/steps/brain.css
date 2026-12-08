@@ -29,6 +29,14 @@
 .ob-brain-wait {
   flex: 1;
 }
+.ob-brain-code {
+  flex-basis: 100%;
+  font-family: var(--font-mono);
+  font-size: 1.25rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  user-select: all;
+}
 .ob-brain-title,
 .ob-brain-label {
   font-weight: 500;

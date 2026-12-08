@@ -386,7 +386,12 @@ export function createDefaultAdapters(
     database: pool,
     ownerId,
     keyStore,
-    backend: createPiModelBackend(),
+    backend: createPiModelBackend({
+      oauthClients: {
+        anthropic: env.NOD_CLAUDE_OAUTH_CLIENT_ID,
+        xai: env.NOD_GROK_OAUTH_CLIENT_ID,
+      },
+    }),
     origin: publicOrigin,
     bootstrap,
     changed: refresh,

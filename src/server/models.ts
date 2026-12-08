@@ -24,11 +24,14 @@ import type {
   ModelRoutes,
   ModelIssue,
   ModelSelection,
+  ModelSignInProvider,
   ModelsResponse,
   WorkKind,
   WorkModel,
 } from '../shared/models.ts';
 import {
+  accountSignIn,
+  accountSignInNames,
   apiKeyConnectionProviders,
   boundedPrice,
   modelProviderInfo,
@@ -39,12 +42,13 @@ import {
   cloudflareGatewayPattern,
   lighterEffort,
   lightestEffort,
+  modelSignInProviders,
   modelSource,
   openAIRegions,
   routeModel,
   supportsLongCacheWrites,
 } from '../shared/models.ts';
-import { signInPage } from '../shared/sign-in-page.ts';
+import { signInPage, type SignInPageProvider } from '../shared/sign-in-page.ts';
 import { appPages } from '../shared/app-links.ts';
 import { modelKeyError } from '../shared/model-keys.ts';
 import {
@@ -237,7 +241,10 @@ function connectionLabel(provider: ModelProvider, method: ModelMethod, value: Mo
     return `OpenAI · ${openAIRegions[value.region]}`;
   if (provider === 'anthropic' && value.type === 'api_key' && value.workspaceId)
     return value.workspaceId;
-  if (value.type === 'oauth') return value.email ?? 'ChatGPT account';
+  if (value.type === 'oauth')
+    return (
+      value.email ?? (provider === 'openai' ? 'ChatGPT account' : modelSource({ provider, method }))
+    );
   if (value.type === 'endpoint') return new URL(value.url).host;
   if (value.type === 'bedrock') return value.region;
   if (value.type === 'azure') return value.deployment;
@@ -390,11 +397,12 @@ export function createModelService(options: {
   const attempts = new Map<
     string,
     {
-      provider: 'openai' | 'openrouter';
+      provider: ModelSignInProvider;
       state: string;
       controller: AbortController;
       complete?(callback: URL): void;
       connectionId?: string;
+      previousAccountId?: string;
       secret: Record<string, unknown>;
       expires: number;
       timer: ReturnType<typeof setTimeout>;
@@ -442,7 +450,10 @@ export function createModelService(options: {
         : value.key
           ? [value.key]
           : []
-    ).filter((secret) => typeof secret === 'string' && secret.length > 0 && !secrets.has(secret));
+    ).filter(
+      (secret): secret is string =>
+        typeof secret === 'string' && secret.length > 0 && !secrets.has(secret),
+    );
     for (const secret of values) secrets.add(secret);
     if (values.length) for (const observer of observers) observer(values);
   }
@@ -841,7 +852,7 @@ export function createModelService(options: {
         const current = credential(row);
         if (current?.type !== 'oauth' || current.expires > Date.now() + 300000)
           return { value: current };
-        const next = await backend.refresh(current);
+        const next = await backend.refresh(row.provider, current);
         remember(next);
         row.credential = next;
         return { value: next };
@@ -1088,6 +1099,10 @@ export function createModelService(options: {
     if (!attempt || attempt.status !== 'waiting')
       throw new ConnectionError('This sign-in request has expired. Start a new connection.');
     active(attempt);
+    if (attempt.provider === 'xai')
+      throw new ConnectionError(
+        'Grok sign-in finishes after you enter the code on the Grok page. Return to Nod once you approve it.',
+      );
     attempt.status = 'completing';
     if (attempt.provider === 'openai') {
       try {
@@ -1099,7 +1114,7 @@ export function createModelService(options: {
     } else {
       attempt.completion = finish(
         attempt,
-        backend.exchange('openrouter', attempt.secret, callback),
+        backend.exchange(attempt.provider, attempt.secret, callback),
       );
       attempt.completion.catch(() => {});
     }
@@ -1113,6 +1128,14 @@ export function createModelService(options: {
     try {
       const value = await result;
       active(attempt);
+      if (
+        accountSignIn(attempt.provider) &&
+        attempt.previousAccountId &&
+        (value.type !== 'oauth' || value.accountId !== attempt.previousAccountId)
+      )
+        throw new ModelAuthError(
+          `That’s a different ${accountSignInNames[attempt.provider]} account. Add it as a new connection instead.`,
+        );
       attempt.status = 'completing';
       const id = await save(attempt.provider, method, value, [], attempt.connectionId, {
         replace: !!attempt.connectionId,
@@ -1157,7 +1180,7 @@ export function createModelService(options: {
       : complete(callback));
     return attempt?.provider;
   }
-  function start(provider: 'openai' | 'openrouter', connectionId?: string) {
+  function start(provider: ModelSignInProvider, connectionId?: string) {
     const capture = snapshotAnalytics(analytics);
     const result = starting
       .then(() => begin(provider, connectionId))
@@ -1174,7 +1197,7 @@ export function createModelService(options: {
     starting = result.catch(() => {});
     return result;
   }
-  async function begin(provider: 'openai' | 'openrouter', connectionId?: string) {
+  async function begin(provider: ModelSignInProvider, connectionId?: string) {
     if (closed) throw new ConnectionError('Model connections have stopped.');
     await checkStorage();
     const saved = await store.read();
@@ -1188,7 +1211,7 @@ export function createModelService(options: {
     for (const [state, attempt] of attempts)
       if (
         attempt.expires < Date.now() ||
-        (provider === 'openai' &&
+        ((provider === 'openai' || provider === 'xai') &&
           attempt.provider === provider &&
           (attempt.controller.signal.aborted || ['waiting', 'completing'].includes(attempt.status)))
       )
@@ -1196,7 +1219,7 @@ export function createModelService(options: {
     if (closed) throw new ConnectionError('Model connections have stopped.');
     const controller = new AbortController();
     pendingControllers.add(controller);
-    let flow: Awaited<ReturnType<ModelBackend['signIn']>> | undefined;
+    let flow: { result: Promise<ModelCredential>; complete?(callback: URL): void } | undefined;
     const started = Date.now();
     let timedOut = false;
     const timeout = setTimeout(() => {
@@ -1205,17 +1228,16 @@ export function createModelService(options: {
     }, 15000);
     timeout.unref();
     try {
+      const previous = saved.connections.find((item) => item.id === row?.id)?.credential;
       const auth =
         provider === 'openai'
-          ? await backend.signIn({
-              signal: controller.signal,
-              hostId: saved.hostId,
-              previous: saved.connections.find((item) => item.id === row?.id)?.credential,
-            })
-          : backend.authorize({
-              provider,
-              redirectUri: `${options.origin}/api/models/oauth/callback`,
-            });
+          ? await backend.signIn({ signal: controller.signal, hostId: saved.hostId, previous })
+          : provider === 'xai'
+            ? await backend.deviceSignIn({ provider, signal: controller.signal })
+            : backend.authorize({
+                provider,
+                redirectUri: `${options.origin}/api/models/oauth/callback`,
+              });
       flow = 'result' in auth ? auth : undefined;
       flow?.result.catch(() => {});
       controller.signal.throwIfAborted();
@@ -1229,6 +1251,9 @@ export function createModelService(options: {
         controller,
         complete: flow?.complete,
         connectionId,
+        ...(accountSignIn(provider) && previous?.type === 'oauth'
+          ? { previousAccountId: previous.accountId }
+          : {}),
         secret: 'secret' in auth ? auth.secret : {},
         expires: Date.now() + 600000,
         timer,
@@ -1239,7 +1264,11 @@ export function createModelService(options: {
         attempt.completion = finish(attempt, flow.result);
         attempt.completion.catch(() => {});
       }
-      return { url: auth.url, attempt: auth.state };
+      return {
+        url: auth.url,
+        attempt: auth.state,
+        ...('userCode' in auth ? { userCode: auth.userCode } : {}),
+      };
     } catch (error) {
       const cause = error instanceof Error ? (error.cause ?? error) : error;
       logFailure('model_sign_in_failed', cause, {
@@ -1501,6 +1530,10 @@ export function createModelService(options: {
         backups,
         light: lightModel(),
         ...(unpriced ? { unpricedPreparationModel: unpriced } : {}),
+        signIn: {
+          anthropic: backend.signInConfigured('anthropic'),
+          xai: backend.signInConfigured('xai'),
+        },
       };
     },
     async initialize() {
@@ -1854,7 +1887,7 @@ export function createModelService(options: {
         routes.post('/api/models/oauth', async (request) => {
           const input = z
             .object({
-              provider: z.enum(['openai', 'openrouter']),
+              provider: z.enum(modelSignInProviders),
               connectionId: z.uuid().optional(),
             })
             .strict()
@@ -1896,10 +1929,15 @@ export function createModelService(options: {
         });
         routes.get('/api/models/oauth/callback', async (request, reply) => {
           let succeeded = false;
-          let provider: 'ChatGPT' | 'OpenRouter' | undefined;
+          let provider: SignInPageProvider | undefined;
           try {
             const connected = await completeCallback(new URL(request.url, options.origin));
-            provider = connected === 'openai' ? 'ChatGPT' : 'OpenRouter';
+            provider =
+              connected === 'openai'
+                ? 'ChatGPT'
+                : connected === 'anthropic'
+                  ? 'Claude'
+                  : 'OpenRouter';
             succeeded = true;
           } catch {}
           const page = signInPage(succeeded, randomUUID(), provider);

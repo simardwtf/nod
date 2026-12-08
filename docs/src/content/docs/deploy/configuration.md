@@ -102,6 +102,38 @@ Voice reuses OpenRouter and OpenAI API keys saved in **Models**. To connect thes
 
 Selecting an ElevenLabs account voice uses ElevenLabs for transcription and replies. Otherwise, cloud transcription uses OpenAI, then OpenRouter, then ElevenLabs, depending on which connection is available. You can also [download local voices](#local-speech) without an API connection.
 
+### Model sign-in
+
+**Sign in with Claude** and **Sign in with Grok** need an OAuth client that Anthropic or xAI registered for Nod. Nod sends only that client ID, with Nod's own user agent. It never uses another app's client or scopes, such as Claude Code or the Grok CLI, and never switches to an API key by itself. Without a client ID, **Models** and onboarding say that sign-in isn't set up on this server, and users can still connect an API key.
+
+| Variable                     | What it does                                                              | Default                                                 |
+| ---------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------- |
+| `NOD_CLAUDE_OAUTH_CLIENT_ID` | The client ID Anthropic issued for Nod. Turns on **Sign in with Claude**. | Empty; official desktop builds include the maintainers' |
+| `NOD_GROK_OAUTH_CLIENT_ID`   | The client ID xAI issued for Nod. Turns on **Sign in with Grok**.         | Empty; official desktop builds include the maintainers' |
+
+Both are public clients, so there is no client secret to set. A client ID isn't secret, but each one belongs to the Nod deployment it was registered for. Register your own client for a fork or a rebranded build rather than reusing the maintainers' ID.
+
+To register a Claude client:
+
+1. Ask Anthropic to register a public OAuth client for Nod that uses the authorization code flow with PKCE (`S256`) and no client secret.
+2. Request the scopes `user:profile user:inference`.
+3. Register the redirect URI `/api/models/oauth/callback` on every address that should offer sign-in:
+   - `http://localhost:<port>/api/models/oauth/callback` and `http://127.0.0.1:<port>/api/models/oauth/callback` with any port. Source installs use `PORT` (4310 by default); the desktop app picks a free port each time it starts.
+   - Each HTTPS `NOD_PUBLIC_URL` of a self-hosted server, such as `https://nod.example.com/api/models/oauth/callback`.
+4. Set `NOD_CLAUDE_OAUTH_CLIENT_ID` and [apply the change](#apply-configuration-changes).
+
+Nod opens `https://claude.ai/oauth/authorize` and exchanges and refreshes tokens at `https://platform.claude.com/v1/oauth/token`. The redirect URI is always `NOD_PUBLIC_URL` followed by `/api/models/oauth/callback`. Claude refuses sign-in from an address that isn't registered, and pasting the callback address into Nod doesn't work around that.
+
+To register a Grok client:
+
+1. Ask xAI to register a public OAuth client for Nod that uses the device authorization grant ([RFC 8628](https://www.rfc-editor.org/rfc/rfc8628)) and no client secret. It needs no redirect URI.
+2. Request the scopes `openid profile email offline_access api:access`.
+3. Set `NOD_GROK_OAUTH_CLIENT_ID` and [apply the change](#apply-configuration-changes).
+
+Nod starts sign-in at `https://auth.x.ai/oauth2/device/code`, then waits for approval and refreshes tokens at `https://auth.x.ai/oauth2/token`. Model requests go to `https://api.x.ai/v1`.
+
+The sign-in page in **Models** waits up to 10 minutes. Cancelling, an expired code, a denied request or a provider error ends the attempt and shows the provider's reason; nothing is saved. Official desktop builds read both IDs from repository variables at packaging time. See [Desktop releases](/contribute/desktop-releases/#model-sign-in-clients).
+
 ## Apps and Composio
 
 Nod routes Composio connections through n8n's connection service by default. Users connect each app directly from onboarding or **Apps**.

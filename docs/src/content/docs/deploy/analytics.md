@@ -229,7 +229,7 @@ Saved connections don't prove access works. Successful service calls don't prove
 
 `runtime_stopped` shows that the engine was shut down in an orderly way: Nod was quit, restarted for an update, or closed when the computer shut down or the owner signed out. It can't tell these apart. Sleep, a crash and a forced stop send nothing, and a stop can go unreported when the computer is offline or shuts down before the event is sent. A desktop app UI session's `app_opened` adds `login_item` (`registered`, `not_registered`, `unknown`) and `since_boot` (`under_5m`, `under_1h`, `over_1h`), the time between the computer starting and Nod launching. `app_opened` reads `login_item` when the session opens, which on a first run is before onboarding registers Nod, so `login_item_observed` records the state once that onboarding step completes.
 
-Model connection failures include a failure to start ChatGPT or OpenRouter sign-in. Explicit sign-in cancellation is not a failed connection. Older releases can omit failures before sign-in starts.
+Model connection failures include a failure to start ChatGPT, Claude, Grok or OpenRouter sign-in. Explicit sign-in cancellation is not a failed connection. Older releases can omit failures before sign-in starts.
 
 Channel observations include both channels, including disabled ones, after a successful settings read while sharing is on. Telegram reports `connected` only after an owner is paired and its configured polling or registered webhook mode is ready. Linked WhatsApp reports `connected` only while the link reports that state; a configured cloud webhook remains `configured_unverified`. These states describe observed setup, not successful message delivery.
 

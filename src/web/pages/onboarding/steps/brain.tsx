@@ -13,7 +13,12 @@ import {
   ChevronRight,
   LoaderCircle,
 } from '../../../components/icons';
-import type { ModelConnection, ModelProvider, ModelsResponse } from '../../../../shared/models';
+import type {
+  ModelConnection,
+  ModelProvider,
+  ModelSignInProvider,
+  ModelsResponse,
+} from '../../../../shared/models';
 import { describeModelFailure } from '../../../../shared/model-quota';
 import { modelKeyError } from '../../../../shared/model-keys';
 import {
@@ -29,6 +34,7 @@ import {
   ModelKeyHelp,
   ModelPicker,
   ModelProviderLogo,
+  modelSignInLabel,
 } from '../../../components/models';
 import {
   keyConnection,
@@ -36,6 +42,11 @@ import {
   localServerAddress,
   modelReady,
   modelSelection,
+  modelSignIn,
+  modelSignInClient,
+  modelSignInClients,
+  modelSignInSetupDocs,
+  modelSignInSetupIssue,
   noKeySettings,
   recommendedModel,
   useModelSignIn,
@@ -51,8 +62,6 @@ import { Bubble, Footer, Messages, useReveal, type RevealStep } from '../motion'
 
 const sequence: RevealStep[] = [{ typing: 450 }, { wait: 200 }, { wait: 300 }];
 
-type SignInProvider = 'openai' | 'openrouter';
-
 const providers = modelProviders.map((provider) => ({
   provider,
   name: provider === 'compatible' ? 'Your own server' : modelProviderNames[provider],
@@ -61,8 +70,17 @@ const providers = modelProviders.map((provider) => ({
 
 const common = providers.filter((item) => item.common);
 
-const hints: Partial<Record<ModelProvider, string>> = {
-  openai: 'Sign in with your ChatGPT Plus or Pro plan, no extra cost',
+function hint(provider: ModelProvider, models: ModelsResponse | null | undefined) {
+  if (provider === 'openai') return 'Sign in with your ChatGPT Plus or Pro plan, no extra cost';
+  if (modelSignInClient(provider) && modelSignIn(models, provider) === 'ready')
+    return `Sign in with your ${modelSignInClients[provider].name} account`;
+}
+
+const signInNotes: Record<ModelSignInProvider, string> = {
+  openai: 'Uses your ChatGPT Plus or Pro plan.',
+  openrouter: 'Creates a key for me and uses your OpenRouter credits.',
+  anthropic: 'Connects your Claude account. You can disconnect it any time.',
+  xai: 'Connects your Grok account. You can disconnect it any time.',
 };
 
 const placeholders: Partial<Record<ModelProvider, string>> = {
@@ -76,10 +94,6 @@ const depth = { list: 0, setup: 1, done: 2 } as const;
 const checkWaitMs = 20_000;
 
 type View = keyof typeof depth;
-
-function signsIn(provider: ModelProvider): provider is SignInProvider {
-  return provider === 'openai' || provider === 'openrouter';
-}
 
 function ownerChooses(source: ModelConnection) {
   return (
@@ -187,7 +201,7 @@ function useConnect() {
     }
   }
 
-  function signIn(provider: SignInProvider) {
+  function signIn(provider: ModelSignInProvider) {
     setKeyError('');
     void flow.connect(provider);
   }
@@ -265,10 +279,15 @@ function ConnectButton({
 
 function Waiting({ c }: { c: Connect }) {
   const [callback, setCallback] = useState('');
+  const code = c.flow.signIn?.userCode;
   return (
     <div className="ob-brain-status">
       <Spinner />
-      <p className="ob-brain-wait">Finish signing in, then come back here.</p>
+      <p className="ob-brain-wait">
+        {code
+          ? 'Confirm this code in your browser and approve me, then come back here.'
+          : 'Finish signing in, then come back here.'}
+      </p>
       <Button
         variant="ghost"
         size="sm"
@@ -277,7 +296,19 @@ function Waiting({ c }: { c: Connect }) {
       >
         Cancel
       </Button>
-      {c.flow.signIn && (
+      {code && (
+        <output className="ob-brain-code" aria-label="Sign-in code" data-analytics-private>
+          {code}
+        </output>
+      )}
+      {code && (
+        <p className="ob-brain-fallback">
+          <button type="button" className="ob-link" onClick={c.flow.reopen}>
+            Open the sign-in page again
+          </button>
+        </p>
+      )}
+      {c.flow.signIn && !code && (
         <details className="ob-brain-fallback">
           <summary>Sign-in page didn’t open?</summary>
           <p>
@@ -474,20 +505,16 @@ function ServerForm({ c, provider }: { c: Connect; provider: 'compatible' | 'bif
   );
 }
 
-function SignInFirst({ c, provider }: { c: Connect; provider: SignInProvider }) {
+function SignInFirst({ c, provider }: { c: Connect; provider: ModelSignInProvider }) {
   const [key, setKey] = useState(false);
   return (
     <div className="ob-brain-signin">
       <div className="ob-brain-oauth">
         <Button disabled={c.locked} autoFocus onClick={() => c.signIn(provider)}>
           <Logo provider={provider} size={18} />
-          {provider === 'openai' ? 'Sign in with ChatGPT' : 'Sign in to OpenRouter'}
+          {modelSignInLabel(provider)}
         </Button>
-        <p className="ob-brain-note">
-          {provider === 'openai'
-            ? 'Uses your ChatGPT Plus or Pro plan.'
-            : 'Creates a key for me and uses your OpenRouter credits.'}
-        </p>
+        <p className="ob-brain-note">{signInNotes[provider]}</p>
       </div>
       <Problem>{c.models.error}</Problem>
       {key ? (
@@ -514,8 +541,21 @@ function Setup({ c, provider }: { c: Connect; provider: ModelProvider }) {
   if (c.signingIn) return <Waiting c={c} />;
   if (provider === 'compatible' || provider === 'bifrost')
     return <ServerForm c={c} provider={provider} />;
-  if (signsIn(provider)) return <SignInFirst c={c} provider={provider} />;
-  return <KeyForm c={c} provider={provider} autoFocus />;
+  const signIn = modelSignIn(c.data, provider);
+  if (signIn === 'ready') return <SignInFirst c={c} provider={provider as ModelSignInProvider} />;
+  return (
+    <>
+      {signIn === 'unconfigured' && modelSignInClient(provider) && (
+        <p className="ob-brain-note" role="status">
+          {modelSignInSetupIssue(provider)}{' '}
+          <a href={modelSignInSetupDocs} target="_blank" rel="noreferrer">
+            Setup guide
+          </a>
+        </p>
+      )}
+      <KeyForm c={c} provider={provider} autoFocus />
+    </>
+  );
 }
 
 function Alternative({ c, source }: { c: Connect; source: ModelConnection }) {
@@ -765,8 +805,8 @@ export function Brain({ arrived, onNext, onBack }: StepProps) {
                 <Logo provider={item.provider} />
                 <span className="ob-brain-provider-name">
                   {item.name}
-                  {!existing && hints[item.provider] && (
-                    <span className="ob-brain-provider-hint">{hints[item.provider]}</span>
+                  {!existing && hint(item.provider, c.data) && (
+                    <span className="ob-brain-provider-hint">{hint(item.provider, c.data)}</span>
                   )}
                 </span>
                 {existing && (

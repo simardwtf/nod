@@ -29,6 +29,7 @@ import type {
   ModelProvider,
   ModelRoute,
   ModelSelection,
+  ModelSignInProvider,
   ModelWorkspace,
   WorkKind,
   WorkUsage,
@@ -69,6 +70,11 @@ import {
   keySettingsReady,
   localServerAddress,
   modelSelection,
+  modelSignIn,
+  modelSignInClient,
+  modelSignInClients,
+  modelSignInSetupDocs,
+  modelSignInSetupIssue,
   noKeySettings,
   recommendedModel,
   useModelSignIn,
@@ -220,12 +226,27 @@ export function ModelKeyHelp({
   );
 }
 
+export function modelSignInLabel(provider: ModelSignInProvider) {
+  switch (provider) {
+    case 'openai':
+      return 'Sign in with ChatGPT';
+    case 'openrouter':
+      return 'Sign in with OpenRouter';
+    case 'anthropic':
+      return 'Sign in with Claude';
+    case 'xai':
+      return 'Sign in with Grok';
+  }
+}
+
 function providerDescription(provider: ModelProvider) {
   switch (provider) {
     case 'openai':
       return 'ChatGPT Plus or Pro plan, or an API key';
     case 'anthropic':
-      return 'API key only. Claude plans can’t be used here.';
+      return 'Your Claude account, or an API key';
+    case 'xai':
+      return 'Your Grok account, or an API key';
     case 'google':
       return 'Gemini with an AI Studio key · Argon requires paid access';
     case 'openrouter':
@@ -744,9 +765,10 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
   function startConnection(provider: ModelProvider, connectionId?: string) {
     resetForm();
     setUrl(provider === 'compatible' ? localServerAddress : '');
-    setKeyForm(provider !== 'openai' && provider !== 'openrouter');
+    setKeyForm(modelSignIn(data, provider) === 'none');
     setPanel({ type: 'connect', provider, connectionId });
   }
+  const signInState = panel?.type === 'connect' ? modelSignIn(data, panel.provider) : 'none';
   const panelProvider = panel && 'provider' in panel ? panel.provider : null;
   return (
     <div className="model-settings">
@@ -1027,25 +1049,31 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
           )}
           {panel?.type === 'connect' && !flow.signIn && (
             <>
-              {!keyForm && (panel.provider === 'openai' || panel.provider === 'openrouter') ? (
+              {!keyForm && signInState !== 'none' ? (
                 <div className="model-connect-methods">
                   <p>{providerDescription(panel.provider)}</p>
-                  <Button
-                    type="button"
-                    disabled={busy}
-                    onClick={() =>
-                      void flow.connect(
-                        panel.provider as 'openai' | 'openrouter',
-                        panel.connectionId,
-                      )
-                    }
-                  >
-                    {panel.connectionId
-                      ? 'Reconnect'
-                      : panel.provider === 'openai'
-                        ? 'Sign in with ChatGPT'
-                        : 'Sign in with OpenRouter'}
-                  </Button>
+                  {signInState === 'ready' ? (
+                    <Button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        void flow.connect(panel.provider as ModelSignInProvider, panel.connectionId)
+                      }
+                    >
+                      {panel.connectionId
+                        ? 'Reconnect'
+                        : modelSignInLabel(panel.provider as ModelSignInProvider)}
+                    </Button>
+                  ) : (
+                    modelSignInClient(panel.provider) && (
+                      <Notice kind="info">
+                        {modelSignInSetupIssue(panel.provider)}{' '}
+                        <a href={modelSignInSetupDocs} target="_blank" rel="noreferrer">
+                          Setup guide
+                        </a>
+                      </Notice>
+                    )
+                  )}
                   <Button
                     type="button"
                     variant="ghost"
@@ -1147,7 +1175,26 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
           )}
           {flow.signIn && (
             <div className="model-sign-in">
-              <p>Finish sign-in in your browser.</p>
+              {flow.signIn.userCode ? (
+                <>
+                  <p>
+                    Confirm this code on the{' '}
+                    {modelSignInClient(flow.signIn.provider)
+                      ? modelSignInClients[flow.signIn.provider].name
+                      : modelProviderNames[flow.signIn.provider]}{' '}
+                    page in your browser, then approve Nod.
+                  </p>
+                  <output
+                    className="model-sign-in-code"
+                    aria-label="Sign-in code"
+                    data-analytics-private
+                  >
+                    {flow.signIn.userCode}
+                  </output>
+                </>
+              ) : (
+                <p>Finish sign-in in your browser.</p>
+              )}
               <div className="model-service-actions">
                 <Button type="button" variant="secondary" size="sm" onClick={flow.reopen}>
                   Open sign-in
@@ -1167,29 +1214,31 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
                   Cancel sign-in
                 </Button>
               </div>
-              <details className="model-details">
-                <summary>Browser didn’t return to Nod?</summary>
-                <form
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    void flow.complete(callback);
-                  }}
-                >
-                  <Field label="Callback URL">
-                    <Input
-                      value={callback}
-                      autoComplete="off"
-                      disabled={models.busy}
-                      onChange={(event) => setCallback(event.target.value)}
-                      required
-                      type="url"
-                    />
-                  </Field>
-                  <Button type="submit" size="sm" disabled={models.busy || !callback.trim()}>
-                    Complete sign-in
-                  </Button>
-                </form>
-              </details>
+              {!flow.signIn.userCode && (
+                <details className="model-details">
+                  <summary>Browser didn’t return to Nod?</summary>
+                  <form
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      void flow.complete(callback);
+                    }}
+                  >
+                    <Field label="Callback URL">
+                      <Input
+                        value={callback}
+                        autoComplete="off"
+                        disabled={models.busy}
+                        onChange={(event) => setCallback(event.target.value)}
+                        required
+                        type="url"
+                      />
+                    </Field>
+                    <Button type="submit" size="sm" disabled={models.busy || !callback.trim()}>
+                      Complete sign-in
+                    </Button>
+                  </form>
+                </details>
+              )}
             </div>
           )}
           {models.error && !(panel?.type === 'connect' && keyForm && !flow.signIn && keyError) && (

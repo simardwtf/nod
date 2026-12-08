@@ -6656,7 +6656,10 @@ describe('model connections', { skip: !process.env.TEST_DATABASE_URL }, () => {
           idToken: 'fixture-id-token',
         };
       },
-      async refresh(value: import('../src/ports/models.ts').ModelCredential) {
+      async refresh(
+        _provider: import('../src/shared/models.ts').ModelProvider,
+        value: import('../src/ports/models.ts').ModelCredential,
+      ) {
         if (value.type !== 'oauth') throw new Error('Expected an account credential.');
         refreshes++;
         entered();

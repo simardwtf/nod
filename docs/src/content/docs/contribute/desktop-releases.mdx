@@ -87,6 +87,12 @@ CI signs Mac builds with n8n's Apple Developer ID and has Apple notarize them, o
 - Public releases require `NOD_SIGNING_MODE=developer-id`; the default `self-signed` mode is for private development builds only.
 - The Terminal installer pins the certificate's SHA-256 in `deployment/n8n/install.sh`. After the first release signed with a new certificate, update it there.
 
+### Model sign-in clients
+
+Mac, Windows and Linux packaging reads `NOD_CLAUDE_OAUTH_CLIENT_ID` and `NOD_GROK_OAUTH_CLIENT_ID` from GitHub repository or `release` environment variables and writes them into the app's build metadata. The packaged app passes them to its server, which then offers **Sign in with Claude** and **Sign in with Grok**. Leave a variable unset to ship without that sign-in; the app then says it isn't set up and offers an API key.
+
+Use variables, not secrets: these are public client IDs. Each must be 1 to 200 URL-safe characters, or packaging stops. Get them by registering Nod with Anthropic and xAI as described in [Model sign-in](/deploy/configuration/#model-sign-in). The Claude client must allow loopback redirects on any port, because the desktop app starts its server on a free port.
+
 ### Windows signing
 
 Windows builds are signed with Azure Artifact Signing, so Windows shows **n8n GmbH** as the publisher. Microsoft keeps the key, and GitHub needs no secret for it. The Windows release job signs in to Azure with GitHub's sign-in token for the `release` environment, which pull request jobs can't get.

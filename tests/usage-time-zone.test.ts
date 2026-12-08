@@ -119,6 +119,7 @@ test('Usage uses the computer time zone for activity and opened logs', async (t)
         routes: {},
         backups: [],
         light: null,
+        signIn: { anthropic: false, xai: false },
       } satisfies ModelsResponse,
     ],
     ['/api/vault/activity', vault],

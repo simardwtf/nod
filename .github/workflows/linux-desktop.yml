@@ -134,6 +134,8 @@ jobs:
         env:
           NOD_RELEASE_BUILD: ${{ github.ref == 'refs/heads/main' && inputs.source != '' }}
           NOD_TRACES_TOKEN: ${{ github.ref == 'refs/heads/main' && inputs.source != '' && secrets.NOD_TRACES_TOKEN || '' }}
+          NOD_CLAUDE_OAUTH_CLIENT_ID: ${{ vars.NOD_CLAUDE_OAUTH_CLIENT_ID }}
+          NOD_GROK_OAUTH_CLIENT_ID: ${{ vars.NOD_GROK_OAUTH_CLIENT_ID }}
         run: |
           pnpm run desktop:linux:build
       - name: Build and install the Flatpak bundle

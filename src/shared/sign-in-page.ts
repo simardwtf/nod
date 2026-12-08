@@ -1,4 +1,6 @@
-export function signInPage(succeeded: boolean, nonce: string, provider?: 'ChatGPT' | 'OpenRouter') {
+export type SignInPageProvider = 'ChatGPT' | 'OpenRouter' | 'Claude';
+
+export function signInPage(succeeded: boolean, nonce: string, provider?: SignInPageProvider) {
   return {
     headers: {
       'Content-Type': 'text/html; charset=utf-8',

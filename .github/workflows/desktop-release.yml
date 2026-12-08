@@ -413,6 +413,8 @@ jobs:
           APPLE_API_KEY_ID: ${{ vars.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ vars.APPLE_API_ISSUER }}
           NOD_TRACES_TOKEN: ${{ secrets.NOD_TRACES_TOKEN }}
+          NOD_CLAUDE_OAUTH_CLIENT_ID: ${{ vars.NOD_CLAUDE_OAUTH_CLIENT_ID }}
+          NOD_GROK_OAUTH_CLIENT_ID: ${{ vars.NOD_GROK_OAUTH_CLIENT_ID }}
         run: >-
           node .github/scripts/with-apple-signing.mjs
           pnpm --dir desktop run build --release
@@ -619,6 +621,8 @@ jobs:
       - name: Package the Windows installer
         env:
           NOD_TRACES_TOKEN: ${{ secrets.NOD_TRACES_TOKEN }}
+          NOD_CLAUDE_OAUTH_CLIENT_ID: ${{ vars.NOD_CLAUDE_OAUTH_CLIENT_ID }}
+          NOD_GROK_OAUTH_CLIENT_ID: ${{ vars.NOD_GROK_OAUTH_CLIENT_ID }}
         run: node desktop/scripts/build-windows.mjs
       - run: node desktop/scripts/check-windows.mjs
       - name: Set up on the latest release, update to this build and start again
