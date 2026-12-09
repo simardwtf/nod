@@ -1,0 +1,89 @@
+name: Build Windows installer
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  runtime:
+    if: github.repository == 'simardwtf/nod' && github.ref == 'refs/heads/feat/omp-provider-signin'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24.21.0'
+      - name: Prepare matching Windows runtime
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          fp=$(NOD_DESKTOP_TARGET=win32-x64 node desktop/scripts/runtime-inputs.mjs | jq -er .fingerprint)
+          tag=$(gh api 'repos/n8n-io/nod/releases?per_page=100' | jq -r --arg file "runtime-win32-x64-$fp.json" '[.[] | select(.draft == false and (.tag_name | startswith("nod-v"))) | select(any(.assets[]; .name == $file))][0].tag_name // empty')
+          if [[ -n "$tag" ]]; then
+            GITHUB_REPOSITORY=n8n-io/nod NOD_WINDOWS_RUNTIME_TAG="$tag" NOD_WINDOWS_RUNTIME_FINGERPRINT="$fp" node .github/scripts/desktop-release.mjs reuse-windows-runtime
+          else
+            pnpm install --frozen-lockfile
+            pnpm run desktop:windows:prepare
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-runtime
+          path: |
+            .local/windows-runtime-assets/guest.tar.gz
+            .local/windows-runtime-assets/manifest.json
+          include-hidden-files: true
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+  installer:
+    needs: runtime
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24.21.0'
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: '1.26.8'
+          cache: false
+      - uses: oven-sh/setup-bun@v2
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --dir desktop install --frozen-lockfile
+      - run: ./.github/scripts/setup-windows-nsis.ps1
+      - run: node desktop/scripts/prepare-windows-electron.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: pnpm run build
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: windows-runtime
+          path: .local/windows-runtime-assets
+      - run: node desktop/scripts/build-windows.mjs
+        env:
+          NOD_CLAUDE_OAUTH_CLIENT_ID: ${{ vars.NOD_CLAUDE_OAUTH_CLIENT_ID }}
+          NOD_GROK_OAUTH_CLIENT_ID: ${{ vars.NOD_GROK_OAUTH_CLIENT_ID }}
+      - name: Check installer and companion runtime
+        shell: bash
+        working-directory: dist/windows
+        run: |
+          test -s nod-Setup-x64.exe && test -s nod-Runtime-win32-x64.tar.gz
+          sha256sum nod-Setup-x64.exe nod-Runtime-win32-x64.tar.gz > installer-sha256.txt
+          sha256sum --check installer-sha256.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: nod-windows-x64
+          path: |
+            dist/windows/nod-Setup-x64.exe
+            dist/windows/nod-Runtime-win32-x64.tar.gz
+            dist/windows/installer-sha256.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
