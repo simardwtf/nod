@@ -1,0 +1,26 @@
+name: Sync upstream main
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: sync-upstream-main
+jobs:
+  sync:
+    if: github.repository == 'simardwtf/nod' && github.ref == 'refs/heads/feat/omp-provider-signin'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Fast-forward the fork's main branch
+        run: |
+          set -euo pipefail
+          upstream=$(gh api repos/n8n-io/nod/git/ref/heads/main --jq .object.sha)
+          current=$(gh api repos/simardwtf/nod/git/ref/heads/main --jq .object.sha)
+          if [[ "$current" == "$upstream" ]]; then
+            echo "Already synced at $current"
+          else
+            gh api --method PATCH repos/simardwtf/nod/git/refs/heads/main -f sha="$upstream" -F force=false --jq .object.sha
+          fi
