@@ -533,7 +533,10 @@ export function createDesktopUpdater({
   };
 }
 
-export function createNoticeUpdater({ source, currentVersion, command, onStatus = () => {} }) {
+export function createNoticeUpdater({ source, currentVersion, command, page, onStatus = () => {} }) {
+  if (Boolean(command) === Boolean(page))
+    throw new Error('A notice update needs either a command or a release page.');
+  if (page) https(page);
   const controller = new AbortController();
   let checking;
   let disposed = false;
@@ -544,14 +547,21 @@ export function createNoticeUpdater({ source, currentVersion, command, onStatus 
       if (!checking) onStatus('checking');
       checking ??= source
         .latest(currentVersion, controller.signal)
-        .then((candidate) => candidate && { ...candidate, command })
+        .then((candidate) => candidate && { ...candidate, ...(command ? { command } : { page }) })
         .finally(() => {
           checking = undefined;
           onStatus('idle');
         });
       return checking;
     },
-    restart: () => Promise.reject(new Error(`Update Nod with your package manager: ${command}`)),
+    restart: () =>
+      Promise.reject(
+        new Error(
+          command
+            ? `Update Nod with your package manager: ${command}`
+            : `Download and install the new Nod from ${page}`,
+        ),
+      ),
     dispose() {
       disposed = true;
       controller.abort();

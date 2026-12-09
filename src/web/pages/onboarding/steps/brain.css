@@ -29,13 +29,27 @@
 .ob-brain-wait {
   flex: 1;
 }
-.ob-brain-code {
+.ob-brain-status > .model-sign-in-code-box {
   flex-basis: 100%;
-  font-family: var(--font-mono);
-  font-size: 1.25rem;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  user-select: all;
+  margin: 0;
+}
+.ob-brain-status > .model-sign-in-code-box > p {
+  color: var(--muted-foreground);
+  font-size: var(--text-control);
+}
+.ob-brain-native {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border-bottom: 1px solid var(--border);
+}
+.ob-brain-native-buttons {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px;
+}
+.ob-brain-native-button {
+  min-height: 44px;
 }
 .ob-brain-title,
 .ob-brain-label {

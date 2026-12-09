@@ -143,7 +143,7 @@ async function distributions(wsl, env, signal) {
   return { ready, registered: [...new Set([...ready, ...(await list('--all'))])] };
 }
 
-export async function installWsl({ signal } = {}) {
+export async function installWsl({ signal, resumeExecutable = process.execPath } = {}) {
   const env = windowsEnvironment();
   await execute(
     join(env.SYSTEMROOT, 'System32/WindowsPowerShell/v1.0/powershell.exe'),
@@ -154,6 +154,29 @@ export async function installWsl({ signal } = {}) {
       "$ErrorActionPreference='Stop'; try { $p=Start-Process -FilePath (Join-Path $env:SYSTEMROOT 'System32/wsl.exe') -ArgumentList '--install','--no-distribution','--web-download' -Verb RunAs -Wait -PassThru } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1223 }; exit $p.ExitCode",
     ],
     { env, signal, timeout: 1_200_000 },
+  );
+  await resumeAfterRestart(resumeExecutable, { signal });
+}
+
+// WSL finishes installing only after Windows restarts. Reopen Nod once at the next sign-in so
+// setup resumes without the user hunting for the app; the installer writes the same value.
+export async function resumeAfterRestart(executable, { signal } = {}) {
+  if (!isAbsolute(executable) || basename(executable).toLowerCase() !== 'nod.exe') return;
+  const env = windowsEnvironment();
+  await execute(
+    join(env.SYSTEMROOT, 'System32/reg.exe'),
+    [
+      'add',
+      'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce',
+      '/v',
+      'Nod',
+      '/t',
+      'REG_SZ',
+      '/d',
+      `"${executable}"`,
+      '/f',
+    ],
+    { env, signal, timeout: 15_000 },
   );
 }
 

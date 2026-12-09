@@ -8142,6 +8142,42 @@ test('public GitHub metadata redirects resolve to verified Mac runtime and Windo
   await assert.rejects(windows.latest('0.5.0'), /latest desktop release is invalid/);
 });
 
+test('a fork build checks updates and downloads its Windows runtime only from its own releases', async () => {
+  const base = 'https://github.com/simardwtf/nod/releases';
+  const tag = 'nod-v0.5.2';
+  const sha = 'c'.repeat(64);
+  const manifestUrl = `${base}/download/${tag}/release-win32-x64.json`;
+  const requested = [];
+  const windows = createUpdateSource({
+    os: 'win32',
+    repository: 'simardwtf/nod',
+    fetch: async (url) => {
+      requested.push(url);
+      if (url === `${base}/latest/download/release-win32-x64.json`)
+        return new Response(null, { status: 302, headers: { location: manifestUrl } });
+      if (url === manifestUrl)
+        return Response.json({
+          version: '0.5.2',
+          platform: 'win32-x64',
+          source: 'a'.repeat(40),
+          installer: { file: 'nod-Setup-x64.exe', bytes: 600, sha256: sha },
+          runtime: { file: 'nod-Runtime-win32-x64.tar.gz', bytes: 700, sha256: sha },
+        });
+      assert.fail(`Unexpected release request ${url}`);
+    },
+  });
+  const update = await windows.latest('0.5.0');
+  assert.equal(update.runtime.url, `${base}/download/${tag}/nod-Runtime-win32-x64.tar.gz`);
+  assert.equal(
+    await windows.runtimeDownloadUrl({ releaseTag: tag, guest: { sha256: sha, bytes: 700 } }),
+    update.runtime.url,
+  );
+  assert.equal(
+    requested.some((url) => url.includes('n8n-io')),
+    false,
+  );
+});
+
 test('Linux updates read the public release manifest and carry its Flatpak commit', async () => {
   const base = 'https://github.com/n8n-io/nod/releases';
   const manifestUrl = `${base}/download/nod-v0.5.2/release-linux-x64.json`;
@@ -8317,6 +8353,34 @@ test('the first automatic update check still notifies when saved notification pr
   await f.checkUpdates(updater, false);
   assert.equal(f.notifications.length, 1);
   assert.equal(await f.storage.store.announcedPackageVersion(), '0.5.2');
+});
+
+test('an unsigned Windows build only points at its release page and never downloads or restarts', async (t) => {
+  const page = 'https://github.com/simardwtf/nod/releases/latest';
+  const updater = createNoticeUpdater({
+    source: { latest: async () => ({ version: '0.5.2', source: 'a'.repeat(40) }) },
+    currentVersion: '0.5.0',
+    page,
+  });
+  t.after(() => updater.dispose());
+  const prompts = [];
+  const f = await runningDesktop(t, () => assert.fail('No engine request is needed.'), {
+    prompt: (options) => {
+      prompts.push(options);
+      return { response: 0 };
+    },
+  });
+  await f.checkUpdates(updater);
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0].message, /0\.5\.2 is available/);
+  assert.match(prompts[0].detail, /simardwtf\/nod\/releases\/latest/);
+  assert.deepEqual(f.externalURLs, [page]);
+  assert.equal(updater.ready, undefined);
+  await assert.rejects(updater.restart(), /Download and install the new Nod/);
+  assert.throws(
+    () => createNoticeUpdater({ source: updater, currentVersion: '0.5.0', page: 'http://x.test/' }),
+    /invalid/,
+  );
 });
 
 test('an RPM install announces a newer release once across restarts, shows the package command, and never offers a restart', async (t) => {

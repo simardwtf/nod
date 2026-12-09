@@ -3030,7 +3030,7 @@ async function checkForUpdates(
             await dialog.showMessageBox({ message: 'Nod is up to date.', buttons: ['OK'] });
           return;
         }
-        if (candidate.command) {
+        if (candidate.command || candidate.page) {
           await announcePackageUpdate(candidate);
           return;
         }
@@ -3096,13 +3096,18 @@ async function announcePackageUpdate(candidate) {
   if (updateRequestedManually) {
     const { response } = await dialog.showMessageBox({
       message: `Nod ${candidate.version} is available.`,
-      detail: `Update Nod from a terminal:\n\n${candidate.command}`,
-      buttons: ['Copy command', 'OK'],
+      detail: candidate.page
+        ? `Download the new installer from:\n\n${candidate.page}`
+        : `Update Nod from a terminal:\n\n${candidate.command}`,
+      buttons: [candidate.page ? 'Open release page' : 'Copy command', 'OK'],
       defaultId: 1,
       cancelId: 1,
       noLink: true,
     });
-    if (response === 0) clipboard.writeText(candidate.command);
+    if (response === 0) {
+      if (candidate.page) await shell.openExternal(candidate.page);
+      else clipboard.writeText(candidate.command);
+    }
     return;
   }
   if (candidate.version === (await settings.announcedPackageVersion())) return;
@@ -3119,11 +3124,13 @@ async function notifyUpdate(candidate) {
   if (quietTime || !notifications || quitting || focusedEngineWindow()) return 'quiet';
   const notification = new Notification({
     silent: !preferences.notificationSound,
-    title: `Nod ${candidate.version} is ${candidate.command ? 'available' : 'ready'}`,
+    title: `Nod ${candidate.version} is ${candidate.command || candidate.page ? 'available' : 'ready'}`,
     icon: notificationIcon,
-    body: candidate.command
-      ? `Run ${candidate.command} in a terminal.`
-      : 'Restart Nod to use the new version.',
+    body: candidate.page
+      ? 'Download it from the Nod release page.'
+      : candidate.command
+        ? `Run ${candidate.command} in a terminal.`
+        : 'Restart Nod to use the new version.',
   });
   displayedNotifications.add(notification);
   notification.on('show', () => {
@@ -3137,7 +3144,7 @@ async function notifyUpdate(candidate) {
   });
   notification.on('click', () => {
     if (quitting) return;
-    if (candidate.command) {
+    if (candidate.command || candidate.page) {
       const current = checkingUpdates;
       void (current
         ? current.then(
@@ -3885,9 +3892,19 @@ else {
           await clearInstalledWindowsUpdates(windowsUpdates, app.getVersion()).catch(() => {});
         updateSource = createUpdateSource({
           sourceUrl: nodBuild?.updateSourceUrl,
+          ...(nodBuild?.releaseRepository ? { repository: nodBuild.releaseRepository } : {}),
           fetch: chromiumFetch,
         });
-        updates = createDesktopUpdater({
+        // Unsigned Windows builds (forks) cannot pass the publisher check that staged updates
+        // require, so they only point at their release page instead of downloading installers.
+        if (windows && nodBuild?.signing === 'unsigned')
+          updates = createNoticeUpdater({
+            source: updateSource,
+            currentVersion: app.getVersion(),
+            page: `https://github.com/${nodBuild.releaseRepository || 'n8n-io/nod'}/releases/latest`,
+            onStatus: reportUpdateStatus,
+          });
+        else updates = createDesktopUpdater({
           source: updateSource,
           currentVersion: app.getVersion(),
           native: windows ? undefined : autoUpdater,

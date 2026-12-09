@@ -36,6 +36,10 @@ if (
     /[?#]/.test(updateSourceUrl))
 )
   throw new Error('The desktop update source must be a credential-free HTTPS URL.');
+const releaseRepository =
+  process.env.NOD_DESKTOP_RELEASE_REPOSITORY || process.env.GITHUB_REPOSITORY || 'n8n-io/nod';
+if (!/^[A-Za-z0-9-]+\/[A-Za-z0-9][A-Za-z0-9._-]*$/.test(releaseRepository))
+  throw new Error('The desktop release repository is invalid.');
 const manifest = JSON.parse(await readFile(join(assets, 'manifest.json'), 'utf8'));
 if (
   manifest.platform !== 'win32-x64' ||
@@ -99,6 +103,8 @@ configuration.nodBuild = {
   builtAt: new Date().toISOString(),
   platform: 'win32-x64',
   ...(updateSourceUrl ? { updateSourceUrl } : {}),
+  releaseRepository,
+  signing: signed ? 'artifact-signing' : 'unsigned',
   ...buildOptions,
 };
 delete configuration.devDependencies;

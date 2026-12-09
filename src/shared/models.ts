@@ -74,6 +74,7 @@ export interface ModelSignInStart {
   url?: string;
   attempt: string;
   userCode?: string;
+  codePrefilled?: boolean;
 }
 export type AccountSignInProvider = 'anthropic' | 'xai';
 export const accountSignInNames = {

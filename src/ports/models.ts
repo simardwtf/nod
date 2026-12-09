@@ -129,6 +129,7 @@ export interface ModelBackend {
   deviceSignIn(input: { provider: 'xai'; signal: AbortSignal }): Promise<{
     url: string;
     userCode: string;
+    codePrefilled: boolean;
     state: string;
     result: Promise<ModelCredential>;
   }>;

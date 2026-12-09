@@ -4,6 +4,7 @@ import {
   Brain,
   Check,
   ChevronDown,
+  Copy,
   ExternalLink,
   FileAudio,
   FileImage,
@@ -241,6 +242,53 @@ export function modelSignInLabel({
   }
 }
 
+export function ModelSignInCode({
+  code,
+  prefilled,
+  provider,
+}: {
+  code: string;
+  prefilled: boolean;
+  provider: ModelSignInProvider;
+}) {
+  const [copied, setCopied] = useState<boolean>();
+  const name = modelSignInClient(provider)
+    ? modelSignInClients[provider].name
+    : modelProviderNames[provider];
+  return (
+    <div className="model-sign-in-code-box">
+      <p>
+        {prefilled
+          ? `Check that the ${name} page in your browser shows this code, then approve Nod.`
+          : `Enter this code on the ${name} page in your browser, then approve Nod.`}
+      </p>
+      <div className="model-sign-in-code-row">
+        <output className="model-sign-in-code" aria-label="Sign-in code" data-analytics-private>
+          {code}
+        </output>
+        <Button
+          type="button"
+          variant={prefilled ? 'ghost' : 'outline'}
+          size="sm"
+          onClick={() =>
+            void Promise.resolve()
+              .then(() => navigator.clipboard.writeText(code))
+              .then(
+                () => setCopied(true),
+                () => setCopied(false),
+              )
+          }
+        >
+          {copied ? <Check size={16} aria-hidden="true" /> : <Copy size={16} aria-hidden="true" />}
+          {copied ? 'Copied' : 'Copy code'}
+        </Button>
+      </div>
+      {copied === false && (
+        <p role="alert">The code couldn’t be copied. Select it and copy it yourself.</p>
+      )}
+    </div>
+  );
+}
 function providerDescription(provider: ModelProvider) {
   switch (provider) {
     case 'openai':
@@ -1172,22 +1220,11 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?(dirty: boolean
           {flow.signIn && (
             <div className="model-sign-in">
               {flow.signIn.userCode ? (
-                <>
-                  <p>
-                    Confirm this code on the{' '}
-                    {modelSignInClient(flow.signIn.provider)
-                      ? modelSignInClients[flow.signIn.provider].name
-                      : modelProviderNames[flow.signIn.provider]}{' '}
-                    page in your browser, then approve Nod.
-                  </p>
-                  <output
-                    className="model-sign-in-code"
-                    aria-label="Sign-in code"
-                    data-analytics-private
-                  >
-                    {flow.signIn.userCode}
-                  </output>
-                </>
+                <ModelSignInCode
+                  code={flow.signIn.userCode}
+                  prefilled={flow.signIn.codePrefilled === true}
+                  provider={flow.signIn.provider}
+                />
               ) : flow.signIn.url ? (
                 <p>Finish sign-in in your browser.</p>
               ) : (

@@ -266,9 +266,24 @@
 .model-sign-in > p {
   margin: 0 0 12px;
 }
+.model-sign-in-code-box {
+  margin-bottom: 12px;
+}
+.model-sign-in-code-box > p {
+  margin: 0 0 8px;
+}
+.model-sign-in-code-box > [role='alert'] {
+  margin: 8px 0 0;
+  color: var(--error);
+}
+.model-sign-in-code-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
 .model-sign-in-code {
   display: block;
-  margin: 0 0 12px;
   color: var(--foreground);
   font-family: var(--font-mono);
   font-size: 1.25rem;

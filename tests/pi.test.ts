@@ -5679,6 +5679,7 @@ test('Grok device sign-in polls with the registered client, honours slow_down an
   );
   const polls: string[] = [];
   let outcome: string[] = [];
+  let complete = 'https://accounts.x.ai/device?code=ABCD-EFGH';
   const idToken = `e30.${Buffer.from(JSON.stringify({ sub: 'fixture-grok-account', email: 'owner@example.com' })).toString('base64url')}.sig`;
   const backend = createPiModelBackend({
     oauthClients: { xai: 'fixture-nod-grok-client' },
@@ -5692,7 +5693,7 @@ test('Grok device sign-in polls with the registered client, honours slow_down an
           device_code: 'fixture-device-code',
           user_code: 'ABCD-EFGH',
           verification_uri: 'https://accounts.x.ai/device',
-          verification_uri_complete: 'https://accounts.x.ai/device?code=ABCD-EFGH',
+          verification_uri_complete: complete,
           expires_in: 600,
           interval: 5,
         });
@@ -5723,6 +5724,7 @@ test('Grok device sign-in polls with the registered client, honours slow_down an
   });
   assert.equal(flow.url, 'https://accounts.x.ai/device?code=ABCD-EFGH');
   assert.equal(flow.userCode, 'ABCD-EFGH');
+  assert.equal(flow.codePrefilled, true);
   await advance(5000);
   await advance(5000);
   assert.deepEqual(polls, ['authorization_pending', 'slow_down']);
@@ -5735,6 +5737,20 @@ test('Grok device sign-in polls with the registered client, honours slow_down an
   assert.equal(credential.accountId, 'fixture-grok-account');
   assert.equal(credential.clientId, 'fixture-nod-grok-client');
 
+  for (const unsafe of [
+    'https://accounts.fixture.invalid/device?code=ABCD-EFGH',
+    'https://accounts.x.ai/other?code=ABCD-EFGH',
+    'https://accounts.x.ai/device?code=ZZZZ-ZZZZ',
+  ]) {
+    complete = unsafe;
+    const controller = new AbortController();
+    const fallback = await backend.deviceSignIn({ provider: 'xai', signal: controller.signal });
+    assert.equal(fallback.url, 'https://accounts.x.ai/device');
+    assert.equal(fallback.codePrefilled, false);
+    assert.equal(fallback.userCode, 'ABCD-EFGH');
+    controller.abort();
+    await fallback.result.catch(() => {});
+  }
   outcome = ['access_denied'];
   const denied = await backend.deviceSignIn({
     provider: 'xai',

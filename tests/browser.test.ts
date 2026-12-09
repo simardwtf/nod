@@ -6884,6 +6884,117 @@ describe('interface components', { concurrency: interfaceLanes }, () => {
     assert.equal(result.exitCode, 0, result.stderr || result.stdout);
   });
 
+  test('onboarding offers both account sign-ins without secret fields, falls back to copying the Grok code and continues once the model works', async () => {
+    const result = await runProcess(process.execPath, ['--import', 'tsx', '--input-type=module'], {
+      timeoutMs: 60_000,
+      input: String.raw`
+      import assert from 'node:assert/strict';
+      import { JSDOM } from 'jsdom';
+      const dom = new JSDOM('<!doctype html><div id="root"></div>', {
+        url: 'https://nod.fixture.invalid', pretendToBeVisual: true,
+      });
+      Object.assign(globalThis, {
+        window: dom.window, document: dom.window.document,
+        IS_REACT_ACT_ENVIRONMENT: true, localStorage: dom.window.localStorage,
+        getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
+        requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
+        cancelAnimationFrame: dom.window.cancelAnimationFrame.bind(dom.window),
+        ResizeObserver: class { observe() {} disconnect() {} },
+      });
+      for (const name of ['Node', 'Element', 'HTMLElement', 'HTMLInputElement', 'HTMLButtonElement',
+        'Event', 'KeyboardEvent', 'CustomEvent', 'MutationObserver', 'NodeFilter', 'DocumentFragment'])
+        globalThis[name] = dom.window[name];
+      window.matchMedia = () => ({ matches: true, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} });
+      const copied = [];
+      Object.defineProperty(dom.window.navigator, 'clipboard', { configurable: true, value: { writeText: async text => { copied.push(text); } } });
+      Object.defineProperty(globalThis, 'navigator', { configurable: true, value: dom.window.navigator });
+      const opened = [];
+      window.open = () => { const popup = { opener: null, location: { replace(url) { opened.push(url); } }, close() { popup.closed = true; } }; return popup; };
+      const starts = [], cancelled = [], selections = [];
+      let status = { status: 'waiting' };
+      const grok = { id: '00000000-0000-4000-8000-000000000001', provider: 'xai', method: 'oauth', label: 'owner@example.com', status: 'connected', managed: false,
+        models: [{ id: 'grok-4.7', name: 'Grok 4.7', efforts: ['low', 'medium'], images: true, contextWindow: 200000 }] };
+      let models = { connections: [], selection: null, routes: {}, backups: [], light: null, signIn: { anthropic: true, xai: true } };
+      globalThis.fetch = async (path, options = {}) => {
+        if (path === '/api/models') return Response.json(models);
+        if (path === '/api/models/oauth') {
+          const body = JSON.parse(options.body);
+          starts.push(body);
+          if (body.provider === 'anthropic')
+            return Response.json({ url: 'https://claude.fixture.invalid/oauth/authorize?state=synthetic', attempt: 'c'.repeat(43) });
+          return Response.json({ url: 'https://accounts.fixture.invalid/device', attempt: 'g'.repeat(43), userCode: 'SYNT-HETC', codePrefilled: false });
+        }
+        if (path.startsWith('/api/models/oauth/status/')) {
+          if (status.status === 'connected') models = { ...models, connections: [grok] };
+          return Response.json(status);
+        }
+        if (path.startsWith('/api/models/oauth/') && options.method === 'DELETE') { cancelled.push(path); return Response.json(models); }
+        if (path === '/api/models/selection' && options.method === 'PUT') {
+          const selection = JSON.parse(options.body);
+          selections.push(selection);
+          models = { ...models, selection, selectionChecking: false };
+          return Response.json(models);
+        }
+        return Response.json({ error: 'Not in this fixture: ' + path }, { status: 404 });
+      };
+      const { createElement, act } = await import('react');
+      const { createRoot } = await import('react-dom/client');
+      const { Brain } = await import('./src/web/pages/onboarding/steps/brain.tsx');
+      const root = createRoot(document.querySelector('#root'));
+      const settle = async check => {
+        for (let i = 0; i < 400 && !check(); i++)
+          await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+        assert.ok(check(), 'Expected the onboarding sign-in to settle');
+      };
+      const button = text => [...document.querySelectorAll('button')].find(item => item.textContent.trim() === text);
+      let advanced = 0;
+      try {
+        await act(async () => root.render(createElement(Brain, { ownerId: 'owner-fixture', arrived: 'back', onNext: () => advanced++, onBack() {} })));
+        await settle(() => button('Sign in with Grok'));
+        const native = document.querySelector('.ob-brain-native');
+        assert.ok(native.contains(button('Sign in with Claude')));
+        assert.ok(native.contains(button('Sign in with Grok')));
+        assert.ok(native.compareDocumentPosition(document.querySelector('.ob-brain-providers')) & Node.DOCUMENT_POSITION_FOLLOWING);
+        assert.equal(document.querySelectorAll('input').length, 0);
+        assert.equal(starts.length, 0);
+        assert.deepEqual(opened, []);
+
+        await act(async () => button('Sign in with Claude').click());
+        await settle(() => button('Open the sign-in page again'));
+        assert.deepEqual(starts, [{ provider: 'anthropic', method: 'oauth' }]);
+        assert.deepEqual(opened, ['https://claude.fixture.invalid/oauth/authorize?state=synthetic']);
+        assert.equal(document.querySelectorAll('input').length, 0);
+        assert.equal(document.querySelector('.ob-brain details'), null);
+        await act(async () => button('Cancel').click());
+        await settle(() => cancelled.length === 1 && button('Sign in with Claude') && !button('Open the sign-in page again'));
+        await act(async () => document.querySelector('[aria-label="All providers"]').click());
+        await settle(() => button('Sign in with Grok'));
+
+        await act(async () => button('Sign in with Grok').click());
+        await settle(() => document.querySelector('[aria-label="Sign-in code"]'));
+        assert.deepEqual(starts.at(-1), { provider: 'xai', method: 'oauth' });
+        assert.equal(opened.at(-1), 'https://accounts.fixture.invalid/device');
+        assert.equal(document.querySelector('[aria-label="Sign-in code"]').textContent, 'SYNT-HETC');
+        assert.ok(document.querySelector('.model-sign-in-code-box').textContent.includes('Enter this code'));
+        assert.equal(document.querySelectorAll('input').length, 0);
+        await act(async () => button('Copy code').click());
+        await settle(() => button('Copied'));
+        assert.deepEqual(copied, ['SYNT-HETC']);
+        assert.equal(advanced, 0);
+
+        status = { status: 'connected' };
+        await settle(() => advanced === 1);
+        assert.deepEqual(selections, [{ connectionId: grok.id, modelId: 'grok-4.7', effort: 'medium' }]);
+        assert.equal(document.querySelector('[aria-label="Sign-in code"]'), null);
+      } finally {
+        await act(async () => root.unmount());
+        dom.window.close();
+      }
+    `,
+    });
+    assert.equal(result.exitCode, 0, result.stderr || result.stdout);
+  });
+
   test('UI analytics keep answer choices, the survey card and survey flag requests within their consent and account', async () => {
     const result = await runProcess(process.execPath, ['--import', 'tsx', '--input-type=module'], {
       timeoutMs: 60_000,

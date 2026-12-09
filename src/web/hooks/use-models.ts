@@ -207,6 +207,7 @@ export function useModelSignIn(
     attempt: string;
     provider: ModelSignInProvider;
     userCode?: string;
+    codePrefilled?: boolean;
   } | null>(null);
   const activeAttempt = useRef<string | null>(null);
   const mounted = useRef(true);
@@ -315,7 +316,9 @@ export function useModelSignIn(
         ...(url ? { url } : {}),
         attempt: response.attempt,
         provider,
-        ...(response.userCode ? { userCode: response.userCode } : {}),
+        ...(response.userCode
+          ? { userCode: response.userCode, codePrefilled: response.codePrefilled === true }
+          : {}),
       });
       if (url) {
         if (desktop) await openConnection(url);

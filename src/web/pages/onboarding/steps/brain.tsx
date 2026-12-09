@@ -14,6 +14,7 @@ import {
   LoaderCircle,
 } from '../../../components/icons';
 import type {
+  AccountSignInProvider,
   ModelConnection,
   ModelProvider,
   ModelSignInMethod,
@@ -23,6 +24,8 @@ import type {
 import { describeModelFailure } from '../../../../shared/model-quota';
 import { modelKeyError } from '../../../../shared/model-keys';
 import {
+  accountSignIn,
+  accountSignInNames,
   modelProviderInfo,
   modelProviderNames,
   modelProviders,
@@ -36,6 +39,7 @@ import {
   ModelPicker,
   ModelProviderLogo,
   modelSignInLabel,
+  ModelSignInCode,
 } from '../../../components/models';
 import {
   keyConnection,
@@ -72,6 +76,8 @@ const providers = modelProviders.map((provider) => ({
 
 const common = providers.filter((item) => item.common);
 
+const nativeSignIns = ['anthropic', 'xai'] as const satisfies readonly AccountSignInProvider[];
+
 function hint(provider: ModelProvider, models: ModelsResponse | null | undefined) {
   if (provider === 'openai') return 'Sign in with your ChatGPT Plus or Pro plan, no extra cost';
   const ready = modelSignInChoices(models, provider).filter((choice) => choice.ready);
@@ -106,6 +112,8 @@ const depth = { list: 0, setup: 1, done: 2 } as const;
 
 const checkWaitMs = 20_000;
 
+const autoAdvanceMs = 1_200;
+
 type View = keyof typeof depth;
 
 function ownerChooses(source: ModelConnection) {
@@ -119,7 +127,7 @@ function recommended(source: ModelConnection) {
   return ownerChooses(source) ? undefined : recommendedModel(source);
 }
 
-function useConnect() {
+function useConnect(onSignedIn: () => void) {
   const models = useModels();
   const [fresh, setFresh] = useState<string>();
   const [another, setAnother] = useState(false);
@@ -130,6 +138,7 @@ function useConnect() {
       .at(-1);
     setAnother(false);
     setFresh(latest?.id);
+    onSignedIn();
   });
   const [checking, setChecking] = useState(false);
   const [keyError, setKeyError] = useState('');
@@ -292,14 +301,16 @@ function ConnectButton({
 
 function Waiting({ c }: { c: Connect }) {
   const [callback, setCallback] = useState('');
-  const code = c.flow.signIn?.userCode;
+  const signIn = c.flow.signIn;
+  const code = signIn?.userCode;
+  const account = signIn?.url && accountSignIn(signIn.provider) ? signIn.provider : undefined;
   return (
     <div className="ob-brain-status">
       <Spinner />
-      <p className="ob-brain-wait">
-        {code
-          ? 'Confirm this code in your browser and approve me, then come back here.'
-          : c.flow.signIn && !c.flow.signIn.url
+      <p className="ob-brain-wait" role="status">
+        {account
+          ? `Sign in to ${accountSignInNames[account]} in your browser and approve me. I’ll continue on my own once you do.`
+          : signIn && !signIn.url
             ? 'Connecting through Claude Code. If it opens a sign-in page in your browser, finish there, then come back here.'
             : 'Finish signing in, then come back here.'}
       </p>
@@ -311,19 +322,21 @@ function Waiting({ c }: { c: Connect }) {
       >
         Cancel
       </Button>
-      {code && (
-        <output className="ob-brain-code" aria-label="Sign-in code" data-analytics-private>
-          {code}
-        </output>
+      {signIn && code && (
+        <ModelSignInCode
+          code={code}
+          prefilled={signIn.codePrefilled === true}
+          provider={signIn.provider}
+        />
       )}
-      {code && (
+      {account && (
         <p className="ob-brain-fallback">
           <button type="button" className="ob-link" onClick={c.flow.reopen}>
             Open the sign-in page again
           </button>
         </p>
       )}
-      {c.flow.signIn?.url && !code && (
+      {signIn?.url && !account && (
         <details className="ob-brain-fallback">
           <summary>Sign-in page didn’t open?</summary>
           <p>
@@ -728,6 +741,40 @@ function Connected({ c, onReconnect }: { c: Connect; onReconnect: () => void }) 
   );
 }
 
+function NativeSignIn({
+  c,
+  onStart,
+}: {
+  c: Connect;
+  onStart(provider: AccountSignInProvider): void;
+}) {
+  const ready = nativeSignIns.filter((provider) => c.data?.signIn[provider]);
+  if (!ready.length) return null;
+  return (
+    <section className="ob-brain-native" aria-label="Sign in with your AI account">
+      <div className="ob-brain-native-buttons">
+        {ready.map((provider, index) => (
+          <Button
+            key={provider}
+            className="ob-brain-native-button"
+            disabled={c.locked}
+            autoFocus={index === 0}
+            onClick={() => onStart(provider)}
+          >
+            <Logo provider={provider} size={18} />
+            {modelSignInLabel({ provider, method: 'oauth' })}
+          </Button>
+        ))}
+      </div>
+      <p className="ob-brain-note">
+        I open the sign-in page in your browser only when you choose an account. You sign in and
+        approve access there, so I never see your password and you don’t need an API key.
+        {ready.length > 1 && ' You can connect the other account later in Settings > Models.'}
+      </p>
+    </section>
+  );
+}
+
 function Card({
   page,
   direction,
@@ -759,7 +806,8 @@ function Card({
 
 export function Brain({ arrived, onNext, onBack }: StepProps) {
   const { revealed, typing, done, skip } = useReveal(sequence, { enabled: arrived === 'forward' });
-  const c = useConnect();
+  const [advancing, setAdvancing] = useState(false);
+  const c = useConnect(() => setAdvancing(true));
   const [picked, setPicked] = useState<ModelProvider>();
   const [expanded, setExpanded] = useState(false);
   const [search, setSearch] = useState('');
@@ -789,11 +837,30 @@ export function Brain({ arrived, onNext, onBack }: StepProps) {
     setRestore(undefined);
   }, [view, restore]);
 
+  const continuable = c.ready && !c.models.busy && !c.checking && !c.signingIn && !c.verifying;
+  const manualChoice = c.shown?.status === 'connected' && !c.recommendation;
+  useEffect(() => {
+    if (!advancing) return;
+    if (!c.shown || c.issue || c.models.error || manualChoice) return setAdvancing(false);
+    if (!continuable) return;
+    const timer = setTimeout(() => {
+      setAdvancing(false);
+      onNext();
+    }, autoAdvanceMs);
+    return () => clearTimeout(timer);
+  }, [advancing, continuable, manualChoice, c.shown?.id, c.issue, c.models.error]);
+
   async function back() {
     c.clearError();
     if (c.flow.signIn && !(await c.flow.cancel())) return;
     setRestore(picked);
     setPicked(undefined);
+  }
+
+  function nativeSignIn(provider: AccountSignInProvider) {
+    c.clearError();
+    setPicked(provider);
+    c.signIn(provider, 'oauth');
   }
 
   const keepCurrent = view === 'list' ? c.keepCurrent : undefined;
@@ -815,6 +882,7 @@ export function Brain({ arrived, onNext, onBack }: StepProps) {
           onClear={() => setSearch('')}
         />
       )}
+      {!expanded && <NativeSignIn c={c} onStart={nativeSignIn} />}
       <ul className="ob-brain-providers" aria-label="AI providers">
         {visible.map((item) => {
           const existing = c.existing(item.provider);

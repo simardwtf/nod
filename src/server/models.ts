@@ -1323,7 +1323,9 @@ export function createModelService(options: {
       return {
         ...(auth.url ? { url: auth.url } : {}),
         attempt: auth.state,
-        ...('userCode' in auth ? { userCode: auth.userCode } : {}),
+        ...('userCode' in auth
+          ? { userCode: auth.userCode, codePrefilled: auth.codePrefilled }
+          : {}),
       };
     } catch (error) {
       const cause = error instanceof Error ? (error.cause ?? error) : error;

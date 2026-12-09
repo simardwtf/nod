@@ -406,6 +406,37 @@ Use disposable profiles and synthetic content on a physical Apple silicon Mac.
 
 </details>
 
+## Publish a fork's Windows build
+
+A fork publishes its own Windows installer with the **Build Windows installer** workflow (`.github/workflows/fork-windows-installer.yml`). It runs only in the fork repository and branch named in the workflow, and only when started by hand.
+
+Before the first public release, register the fork's own sign-in clients and save them as repository variables (**Settings → Secrets and variables → Actions → Variables**):
+
+- `NOD_CLAUDE_OAUTH_CLIENT_ID`: the public client Anthropic issued for the fork.
+- `NOD_GROK_OAUTH_CLIENT_ID`: the public client xAI issued for the fork.
+
+See [Model sign-in](/deploy/configuration/#model-sign-in) for how to register them. Never reuse another app's client, such as Claude Code's.
+
+<Steps>
+
+1. Open **Actions → Build Windows installer → Run workflow** on the fork's branch.
+2. Leave **publish** off for a development build. The run keeps `nod-Setup-x64.exe`, `nod-Runtime-win32-x64.tar.gz`, `release-win32-x64.json` and `SHA256SUMS` as the `nod-windows-x64` artifact for 14 days. Development builds don't need the client IDs; sign-in stays off for a missing one.
+3. Turn **publish** on for a public release. The run stops before building if either client ID is missing or belongs to another app, then:
+   - picks the version: the desktop version, or the next patch after the fork's newest release or a tag the fork already holds, such as one copied from n8n-io/nod
+   - builds the installer for that version and checks that the app carries both client IDs and pins this release's runtime archive by SHA-256, from the fork's own releases
+   - signs build provenance for both files, then creates release `nod-v<version>` as a draft on the built commit
+   - uploads the four files, checks GitHub's size and SHA-256 for each, and only then publishes the release as the fork's latest
+
+</Steps>
+
+Users download `https://github.com/<owner>/<repo>/releases/latest/download/nod-Setup-x64.exe`. When it first sets up, Nod downloads the runtime archive from the same release and checks its hash.
+
+Fork releases are never replaced. The workflow refuses a version that is already published or tagged and removes only drafts it created itself, so the hashes in installed apps stay valid. To ship a fix, run the workflow again; it takes the next version.
+
+A fork build checks for updates only in the fork's releases, never in n8n-io/nod, so an n8n release can't replace it. Fork builds aren't code-signed, so Windows SmartScreen may show **Unknown publisher**. Because Nod installs only updates signed by n8n GmbH, a fork build doesn't install updates by itself. It tells users when a newer fork release is out and opens the release page.
+
+The hourly upstream sync moves only branches. It never changes the fork's tags or releases.
+
 ## Related resources
 
 - [Contribute to Nod](/contribute/)

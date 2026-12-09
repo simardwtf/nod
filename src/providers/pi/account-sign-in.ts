@@ -106,6 +106,22 @@ const deviceSchema = z.object({
   interval: z.number().nonnegative().max(60).optional(),
 });
 
+function prefilledDevicePage(device: z.infer<typeof deviceSchema>) {
+  if (!device.verification_uri_complete) return undefined;
+  const page = new URL(device.verification_uri);
+  const complete = new URL(device.verification_uri_complete);
+  if (
+    complete.origin !== page.origin ||
+    complete.pathname !== page.pathname ||
+    complete.username ||
+    complete.password ||
+    complete.hash ||
+    ![...complete.searchParams.values()].includes(device.user_code)
+  )
+    return undefined;
+  return complete.href;
+}
+
 export function createAccountSignIn(options: {
   request: typeof fetch;
   clients: Partial<Record<AccountSignInProvider, string | undefined>>;
@@ -366,9 +382,11 @@ export function createAccountSignIn(options: {
         }
       })();
       result.catch(() => {});
+      const prefilled = prefilledDevicePage(device);
       return {
-        url: device.verification_uri_complete ?? device.verification_uri,
+        url: prefilled ?? device.verification_uri,
         userCode: device.user_code,
+        codePrefilled: Boolean(prefilled),
         state: random(),
         result,
       };

@@ -39,12 +39,12 @@ FunctionEnd
 
 Function .onInstSuccess
   IfRebootFlag 0 launch
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\RunOnce" "Nod" '"$INSTDIR\nod.exe"'
     IfSilent 0 restart_question
       SetErrorLevel 3010
       Goto installed
     restart_question:
-    MessageBox MB_YESNO|MB_ICONQUESTION "Nod is installed. Restart your PC now to finish installing WSL?$\r$\n$\r$\nNod's browser and workspace start after the restart. Until then, you can already chat with Nod." IDNO launch
-    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\RunOnce" "Nod" '"$INSTDIR\nod.exe"'
+    MessageBox MB_YESNO|MB_ICONQUESTION "Nod is installed. Restart your PC now to finish installing WSL?$\r$\n$\r$\nNod reopens after the restart to finish setting up its browser and workspace. Until then, you can already chat with Nod." IDNO launch
     Reboot
   launch:
   IfSilent installed
