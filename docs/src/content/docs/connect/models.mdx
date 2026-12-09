@@ -25,7 +25,7 @@ Select **Add connection** (or **Add** when you already have a connection), then 
 | ---------------------------------- | --------------------------------------------------------- | ---------------------------------------- |
 | Google Gemini                      | [AI Studio API key](https://aistudio.google.com/api-keys) | Gemini 4 Argon, medium effort            |
 | OpenAI / ChatGPT                   | API key or existing ChatGPT sign-in                       | GPT-6.2 Sol, medium effort               |
-| Anthropic / Claude                 | API key or Claude sign-in                                 | Claude Opus 5.5, medium effort           |
+| Anthropic / Claude                 | API key, Claude sign-in, or Claude Code plan sign-in      | Claude Opus 5.5, medium effort           |
 | OpenRouter                         | API key or browser sign-in                                | GPT-6.1 Sol, medium effort               |
 | Hostinger AI Router                | [hPanel API key](https://hpanel.hostinger.com/ai-router/) | Default Hostinger Model, medium effort   |
 | Google Vertex AI                   | Vertex API key                                            | Gemini 4 Argon, medium effort            |
@@ -50,7 +50,9 @@ Create a Gemini API key with your Google account in AI Studio. Nod recommends Ge
 
 Google does not permit third-party assistants to reuse [Gemini CLI OAuth](https://geminicli.com/docs/resources/faq/). A Gemini app subscription is not a Nod sign-in option.
 
-**Sign in with Claude** and **Sign in with Grok** use OAuth clients that Anthropic and xAI register for Nod. Nod never reuses another app's sign-in, such as Claude Code or the Grok CLI. Each option appears only when the server has its client ID. Otherwise Nod says that sign-in isn't set up on this server, and you can still connect an API key. Server operators can follow [Model sign-in](/deploy/configuration/#model-sign-in).
+**Sign in with Claude** and **Sign in with Grok** use OAuth clients that Anthropic and xAI register for Nod. These sign-ins never reuse another app's login, such as Claude Code or the Grok CLI. Each option appears only when the server has its client ID. Otherwise Nod says that sign-in isn't set up on this server, and you can still connect an API key. Server operators can follow [Model sign-in](/deploy/configuration/#model-sign-in).
+
+**Sign in with Claude Code** is a separate, experimental connection for a Claude plan. It runs through the person's own unmodified [Claude Code](https://code.claude.com/docs/en/setup) installation on the same computer, so the plan's included usage pays for the model. Nod never reads or stores the Claude Code login. Anthropic has not approved Claude subscriptions inside third-party products; review their [authentication conditions](https://code.claude.com/docs/en/legal-and-compliance) before connecting a plan.
 
 ## Connect a service
 
@@ -141,6 +143,23 @@ If the connection fails because workspace discovery isn't available, **Enter wor
 Nod signs in with Claude's authorization code flow and PKCE, using the client ID Anthropic registered for Nod. Claude sends the browser back to `/api/models/oauth/callback` on the address you opened Nod at. Claude accepts only addresses registered for Nod's client, so a self-hosted server needs its HTTPS address registered too. If Claude says the redirect address isn't allowed, ask the server operator to register it; pasting the callback address into Nod doesn't work around that.
 
 Usage through a Claude sign-in counts at the model's API price in **Usage**. The connection shows your Claude account's email when Claude shares it. If Claude rejects the saved sign-in, the connection shows **Needs attention**. Select **Reconnect** in **Manage** and sign in with the same account; reconnecting with a different account fails and keeps the old connection. To use another account, select **Add connection**.
+
+</TabItem>
+<TabItem label="Claude plan">
+
+<Steps>
+
+1. On the computer where you use the Nod desktop app, install Claude Code: `npm install -g @anthropic-ai/claude-code` (version 2.1.280 or newer).
+2. Sign in to your Claude plan in a terminal: `claude auth login`.
+3. In Nod, choose **Anthropic**, then **Sign in with Claude Code**. If Claude Code is already signed in, the connection completes without a browser window. Otherwise Claude Code opens Anthropic's sign-in page; finish there and return to Nod.
+
+</Steps>
+
+Nod sends each model step to your local `claude` program with its built-in tools disabled and Nod's own tools offered instead. Claude Code makes the request to Anthropic with your plan login, so the plan's included usage pays for it. Nod runs every tool itself after its normal safety check, and never sees, copies or refreshes the Claude credential. macOS, Linux and Windows are supported. Each step starts a fresh `claude` process, and Nod runs at most three of them at once. Sign-in with an Anthropic Console API key or a cloud backend is refused here because it bills API usage instead of the plan; use the API key connection for those.
+
+If the connection says Claude Code is too old, run `claude update` and connect again. If it says Claude Code is signed in to a different account, sign in to the original account in a terminal or reconnect the plan in Nod.
+
+This connection is available only in the Nod desktop app, on the computer where Claude Code is installed and signed in. Server and hosted deployments offer **Sign in with Claude** (when the server has its client ID) and the Anthropic API key connection instead. Plan limits, extra-usage settings and model access stay with your Claude account; when the plan allowance is spent, requests draw paid extra usage only if your account enables it. Set `NOD_CLAUDE_PATH` to point Nod at a specific `claude` executable.
 
 </TabItem>
 <TabItem label="Grok">

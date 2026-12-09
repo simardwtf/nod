@@ -52,7 +52,7 @@ For a direct source install, stop and start the Nod process. The desktop app doe
 | `NOD_PUBLIC_URL`          | The exact origin you open Nod at. Remote origins require HTTPS and `NOD_AUTH_TOKEN`. No path, query, fragment, or user credentials. Loopback origins can use HTTP.   | `http://localhost:<PORT>`                           |
 | `NOD_PRIVACY_NOTICE_FILE` | A Markdown privacy notice served at `/privacy`.                                                                                                                      | No notice                                           |
 
-App sign-in pages and callbacks use `NOD_PUBLIC_URL`, including through an SSH tunnel. See [Connect apps on the server](/deploy/self-host/#connect-apps-on-the-server). You can write `NOD_PUBLIC_URL` with or without the default port (`:443` for HTTPS, `:80` for HTTP). Nod uses the form without it. If Nod shows [This host is not permitted.](/deploy/troubleshooting/#this-host-is-not-permitted), the request's `Host` header does not match the configured host. Check the browser address and make sure your reverse proxy preserves the public `Host` header.
+App sign-in pages and callbacks use `NOD_PUBLIC_URL`, including through an SSH tunnel. See [Connect apps on the server](/deploy/self-host/#connect-apps-on-the-server). You can write `NOD_PUBLIC_URL` with or without the default port (`:443` for HTTPS, `:80` for HTTP). Nod uses the form without it. With an HTTP loopback `NOD_PUBLIC_URL` (such as the Docker default `http://localhost:4310`), Nod also accepts `localhost`, `127.0.0.1` and `[::1]` on that port. If Nod shows [This host is not permitted.](/deploy/troubleshooting/#this-host-is-not-permitted), the request's `Host` header does not match the configured host. Check the browser address and make sure your reverse proxy preserves the public `Host` header.
 
 The access token grants full access to this server's assistant. `setup.sh` generates it from 32 cryptographically random bytes. For manual setup, use `openssl rand -hex 32`; a long word or repeated character is not a secure token. Keep it separate from `NOD_VAULT_KEY`.
 
@@ -105,6 +105,8 @@ Selecting an ElevenLabs account voice uses ElevenLabs for transcription and repl
 ### Model sign-in
 
 **Sign in with Claude** and **Sign in with Grok** need an OAuth client that Anthropic or xAI registered for Nod. Nod sends only that client ID, with Nod's own user agent. It never uses another app's client or scopes, such as Claude Code or the Grok CLI, and never switches to an API key by itself. Without a client ID, **Models** and onboarding say that sign-in isn't set up on this server, and users can still connect an API key.
+
+**Sign in with Claude Code** is a separate connection for a Claude plan. It needs no client ID: it runs the user's own Claude Code installation, so it appears only in the Nod desktop app. See [Claude plan](/connect/models/#connect-a-service).
 
 | Variable                     | What it does                                                              | Default                                                 |
 | ---------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------- |

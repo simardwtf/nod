@@ -393,6 +393,7 @@ export function createDefaultAdapters(
       },
     }),
     origin: publicOrigin,
+    desktop: desktopMode,
     bootstrap,
     changed: refresh,
   });

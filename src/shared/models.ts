@@ -49,6 +49,32 @@ export const usesServerAddress = (provider: ModelProvider) =>
 export type ModelMethod = 'api_key' | 'subscription' | 'oauth';
 export const modelSignInProviders = ['openai', 'openrouter', 'anthropic', 'xai'] as const;
 export type ModelSignInProvider = (typeof modelSignInProviders)[number];
+export type SignInModelProvider = 'openai' | 'anthropic' | 'openrouter';
+export type ModelSignInMethod = Extract<ModelMethod, 'oauth' | 'subscription'>;
+export const modelSignInMethods = {
+  openai: ['subscription'],
+  openrouter: ['oauth'],
+  anthropic: ['subscription', 'oauth'],
+  xai: ['oauth'],
+} as const satisfies Record<ModelSignInProvider, readonly ModelSignInMethod[]>;
+export function modelSignInMethod(
+  provider: ModelSignInProvider,
+  method?: ModelMethod,
+): ModelSignInMethod | undefined {
+  const methods: readonly ModelSignInMethod[] = modelSignInMethods[provider];
+  if (method === undefined) return methods[0];
+  return methods.find((allowed) => allowed === method);
+}
+export interface ModelSignInRequest {
+  provider: ModelSignInProvider;
+  method?: ModelSignInMethod;
+  connectionId?: string;
+}
+export interface ModelSignInStart {
+  url?: string;
+  attempt: string;
+  userCode?: string;
+}
 export type AccountSignInProvider = 'anthropic' | 'xai';
 export const accountSignInNames = {
   anthropic: 'Claude',
@@ -513,7 +539,8 @@ export const cloudflareAccountPattern = /^[a-f0-9]{32}$/i;
 export const cloudflareGatewayPattern = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
 export function modelSource(connection: Pick<ModelConnection, 'provider' | 'method'>) {
-  if (connection.method === 'subscription') return 'ChatGPT plan';
+  if (connection.method === 'subscription')
+    return connection.provider === 'anthropic' ? 'Claude plan' : 'ChatGPT plan';
   if (connection.method === 'oauth' && accountSignIn(connection.provider))
     return `${accountSignInNames[connection.provider]} account`;
   return connection.provider === 'openai' || connection.provider === 'anthropic'

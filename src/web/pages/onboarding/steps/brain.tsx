@@ -16,6 +16,7 @@ import {
 import type {
   ModelConnection,
   ModelProvider,
+  ModelSignInMethod,
   ModelSignInProvider,
   ModelsResponse,
 } from '../../../../shared/models';
@@ -42,11 +43,12 @@ import {
   localServerAddress,
   modelReady,
   modelSelection,
-  modelSignIn,
+  modelSignInChoices,
   modelSignInClient,
   modelSignInClients,
   modelSignInSetupDocs,
   modelSignInSetupIssue,
+  type ModelSignInChoice,
   noKeySettings,
   recommendedModel,
   useModelSignIn,
@@ -72,16 +74,27 @@ const common = providers.filter((item) => item.common);
 
 function hint(provider: ModelProvider, models: ModelsResponse | null | undefined) {
   if (provider === 'openai') return 'Sign in with your ChatGPT Plus or Pro plan, no extra cost';
-  if (modelSignInClient(provider) && modelSignIn(models, provider) === 'ready')
+  const ready = modelSignInChoices(models, provider).filter((choice) => choice.ready);
+  if (provider === 'anthropic' && ready.some((choice) => choice.method === 'subscription'))
+    return 'Use your Claude Pro or Max plan through Claude Code';
+  if (modelSignInClient(provider) && ready.some((choice) => choice.method === 'oauth'))
     return `Sign in with your ${modelSignInClients[provider].name} account`;
 }
 
-const signInNotes: Record<ModelSignInProvider, string> = {
-  openai: 'Uses your ChatGPT Plus or Pro plan.',
-  openrouter: 'Creates a key for me and uses your OpenRouter credits.',
-  anthropic: 'Connects your Claude account. You can disconnect it any time.',
-  xai: 'Connects your Grok account. You can disconnect it any time.',
-};
+function signInNote({ provider, method }: ModelSignInChoice) {
+  switch (provider) {
+    case 'openai':
+      return 'Uses your ChatGPT Plus or Pro plan.';
+    case 'openrouter':
+      return 'Creates a key for me and uses your OpenRouter credits.';
+    case 'anthropic':
+      return method === 'subscription'
+        ? 'Uses your Claude Pro or Max plan through Claude Code on this computer.'
+        : 'Connects your Claude account. You can disconnect it any time.';
+    case 'xai':
+      return 'Connects your Grok account. You can disconnect it any time.';
+  }
+}
 
 const placeholders: Partial<Record<ModelProvider, string>> = {
   openai: 'sk-…',
@@ -201,9 +214,9 @@ function useConnect() {
     }
   }
 
-  function signIn(provider: ModelSignInProvider) {
+  function signIn(provider: ModelSignInProvider, method: ModelSignInMethod) {
     setKeyError('');
-    void flow.connect(provider);
+    void flow.connect(provider, undefined, method);
   }
 
   return {
@@ -286,7 +299,9 @@ function Waiting({ c }: { c: Connect }) {
       <p className="ob-brain-wait">
         {code
           ? 'Confirm this code in your browser and approve me, then come back here.'
-          : 'Finish signing in, then come back here.'}
+          : c.flow.signIn && !c.flow.signIn.url
+            ? 'Connecting through Claude Code. If it opens a sign-in page in your browser, finish there, then come back here.'
+            : 'Finish signing in, then come back here.'}
       </p>
       <Button
         variant="ghost"
@@ -308,7 +323,7 @@ function Waiting({ c }: { c: Connect }) {
           </button>
         </p>
       )}
-      {c.flow.signIn && !code && (
+      {c.flow.signIn?.url && !code && (
         <details className="ob-brain-fallback">
           <summary>Sign-in page didn’t open?</summary>
           <p>
@@ -505,17 +520,32 @@ function ServerForm({ c, provider }: { c: Connect; provider: 'compatible' | 'bif
   );
 }
 
-function SignInFirst({ c, provider }: { c: Connect; provider: ModelSignInProvider }) {
+function SignInFirst({
+  c,
+  provider,
+  choices,
+}: {
+  c: Connect;
+  provider: ModelSignInProvider;
+  choices: ModelSignInChoice[];
+}) {
   const [key, setKey] = useState(false);
   return (
     <div className="ob-brain-signin">
-      <div className="ob-brain-oauth">
-        <Button disabled={c.locked} autoFocus onClick={() => c.signIn(provider)}>
-          <Logo provider={provider} size={18} />
-          {modelSignInLabel(provider)}
-        </Button>
-        <p className="ob-brain-note">{signInNotes[provider]}</p>
-      </div>
+      {choices.map((choice, index) => (
+        <div className="ob-brain-oauth" key={choice.method}>
+          <Button
+            disabled={c.locked}
+            autoFocus={index === 0}
+            variant={index ? 'outline' : undefined}
+            onClick={() => c.signIn(choice.provider, choice.method)}
+          >
+            <Logo provider={provider} size={18} />
+            {modelSignInLabel(choice)}
+          </Button>
+          <p className="ob-brain-note">{signInNote(choice)}</p>
+        </div>
+      ))}
       <Problem>{c.models.error}</Problem>
       {key ? (
         <div className="ob-brain-reveal">
@@ -541,11 +571,13 @@ function Setup({ c, provider }: { c: Connect; provider: ModelProvider }) {
   if (c.signingIn) return <Waiting c={c} />;
   if (provider === 'compatible' || provider === 'bifrost')
     return <ServerForm c={c} provider={provider} />;
-  const signIn = modelSignIn(c.data, provider);
-  if (signIn === 'ready') return <SignInFirst c={c} provider={provider as ModelSignInProvider} />;
+  const choices = modelSignInChoices(c.data, provider);
+  const ready = choices.filter((choice) => choice.ready);
+  if (ready.length)
+    return <SignInFirst c={c} provider={provider as ModelSignInProvider} choices={ready} />;
   return (
     <>
-      {signIn === 'unconfigured' && modelSignInClient(provider) && (
+      {choices.length > 0 && modelSignInClient(provider) && (
         <p className="ob-brain-note" role="status">
           {modelSignInSetupIssue(provider)}{' '}
           <a href={modelSignInSetupDocs} target="_blank" rel="noreferrer">

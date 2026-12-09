@@ -3,10 +3,14 @@ import type {
   ModelConnection,
   ModelProvider,
   ModelSelection,
+  ModelSignInMethod,
   ModelSignInProvider,
+  ModelSignInRequest,
+  ModelSignInStart,
   ModelsResponse,
   ModelWorkspace,
 } from '../../shared/models';
+import { modelSignInMethods, modelSignInProviders } from '../../shared/models';
 import { usePageData } from './use-page-data';
 import { defaultEffort, defaultModel } from '../../shared/model-defaults';
 import { ApiError, api, errorMessage, post } from '../lib/api';
@@ -159,10 +163,30 @@ export function modelSignInClient(provider: ModelProvider): provider is ModelSig
   return Object.hasOwn(modelSignInClients, provider);
 }
 
-export function modelSignIn(models: ModelsResponse | null | undefined, provider: ModelProvider) {
-  if (provider === 'openai' || provider === 'openrouter') return 'ready';
-  if (!modelSignInClient(provider)) return 'none';
-  return models?.signIn[provider] ? 'ready' : 'unconfigured';
+export interface ModelSignInChoice {
+  provider: ModelSignInProvider;
+  method: ModelSignInMethod;
+  ready: boolean;
+}
+
+function signsIn(provider: ModelProvider): provider is ModelSignInProvider {
+  return (modelSignInProviders as readonly ModelProvider[]).includes(provider);
+}
+
+/** Sign-in ways this provider offers here. A Claude plan runs through Claude Code on this computer, so it needs the desktop app; native account sign-in needs the server's client ID. */
+export function modelSignInChoices(
+  models: ModelsResponse | null | undefined,
+  provider: ModelProvider,
+): ModelSignInChoice[] {
+  if (!signsIn(provider)) return [];
+  const methods: readonly ModelSignInMethod[] = modelSignInMethods[provider];
+  return methods.flatMap((method): ModelSignInChoice[] => {
+    if (provider === 'anthropic' && method === 'subscription')
+      return desktopLinksAvailable() ? [{ provider, method, ready: true }] : [];
+    const ready =
+      method === 'oauth' && modelSignInClient(provider) ? !!models?.signIn[provider] : true;
+    return [{ provider, method, ready }];
+  });
 }
 
 export function modelSignInSetupIssue(provider: ModelSignInClient) {
@@ -179,7 +203,7 @@ export function useModelSignIn(
 ) {
   const [pending, setPending] = useState(false);
   const [signIn, setSignIn] = useState<{
-    url: string;
+    url?: string;
     attempt: string;
     provider: ModelSignInProvider;
     userCode?: string;
@@ -260,18 +284,25 @@ export function useModelSignIn(
       if (mounted.current) setPending(false);
     }
   }
-  async function connect(provider: ModelSignInProvider, connectionId?: string) {
+  async function connect(
+    provider: ModelSignInProvider,
+    connectionId?: string,
+    method?: ModelSignInMethod,
+  ) {
     if (pending || signIn) return;
     const desktop = desktopLinksAvailable();
-    const popup = desktop ? null : window.open('about:blank', '_blank');
+    const local = provider === 'anthropic' && method !== 'oauth';
+    const popup = desktop || local ? null : window.open('about:blank', '_blank');
     if (popup) popup.opener = null;
     setPending(true);
     models.setError('');
     try {
-      const response = await post<{ url: string; attempt: string; userCode?: string }>(
-        '/api/models/oauth',
-        { provider, connectionId },
-      );
+      const request: ModelSignInRequest = {
+        provider,
+        ...(method ? { method } : {}),
+        ...(connectionId ? { connectionId } : {}),
+      };
+      const response = await post<ModelSignInStart>('/api/models/oauth', request);
       activeAttempt.current = response.attempt;
       if (!mounted.current) {
         await api(`/api/models/oauth/${response.attempt}`, { method: 'DELETE' });
@@ -279,15 +310,17 @@ export function useModelSignIn(
         popup?.close();
         return;
       }
-      const url = connectionUrl(response.url, window.location.origin);
+      const url = response.url ? connectionUrl(response.url, window.location.origin) : undefined;
       setSignIn({
-        url,
+        ...(url ? { url } : {}),
         attempt: response.attempt,
         provider,
         ...(response.userCode ? { userCode: response.userCode } : {}),
       });
-      if (desktop) await openConnection(url);
-      else if (popup) popup.location.replace(url);
+      if (url) {
+        if (desktop) await openConnection(url);
+        else if (popup) popup.location.replace(url);
+      }
     } catch (cause) {
       popup?.close();
       if (activeAttempt.current) {
@@ -305,7 +338,7 @@ export function useModelSignIn(
     }
   }
   function reopen() {
-    if (!signIn) return;
+    if (!signIn?.url) return;
     if (desktopLinksAvailable())
       void openConnection(signIn.url).catch((cause) => models.setError(errorMessage(cause)));
     else window.open(signIn.url, '_blank', 'noopener,noreferrer');
