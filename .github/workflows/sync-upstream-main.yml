@@ -24,3 +24,62 @@ jobs:
           else
             gh api --method PATCH repos/simardwtf/nod/git/refs/heads/main -f sha="$upstream" -F force=false --jq .object.sha
           fi
+  test-merge:
+    needs: sync
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      main: ${{ steps.merge.outputs.main }}
+      base: ${{ steps.merge.outputs.base }}
+      tree: ${{ steps.merge.outputs.tree }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feat/omp-provider-signin
+          fetch-depth: 0
+          persist-credentials: false
+      - id: merge
+        run: |
+          main=$(git rev-parse origin/main)
+          if ! git merge-base --is-ancestor "$main" HEAD; then
+            echo "base=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+            git -c user.name=sync -c user.email=sync@localhost merge --no-edit "$main"
+            echo "main=$main" >> "$GITHUB_OUTPUT"
+            echo "tree=$(git rev-parse HEAD^{tree})" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-node@v4
+        if: steps.merge.outputs.tree != ''
+        with:
+          node-version: '24'
+      - name: Check types and native sign-ins
+        if: steps.merge.outputs.tree != ''
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+          pnpm exec tsc --noEmit -p .
+          pnpm exec tsx --test --test-name-pattern='Claude, Claude Code and Grok|Claude sign-in uses|Grok device sign-in' tests/browser.test.ts tests/pi.test.ts | tee "$RUNNER_TEMP/signin-tests"
+          grep -Eq '(pass 3|# pass 3)$' "$RUNNER_TEMP/signin-tests"
+        shell: bash
+  publish:
+    needs: test-merge
+    if: needs.test-merge.outputs.tree != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feat/omp-provider-signin
+          fetch-depth: 0
+      - name: Push only the verified merge tree
+        env:
+          BASE: ${{ needs.test-merge.outputs.base }}
+          MAIN: ${{ needs.test-merge.outputs.main }}
+          TREE: ${{ needs.test-merge.outputs.tree }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$BASE"
+          test "$(git rev-parse origin/main)" = "$MAIN"
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' merge --no-edit "$MAIN"
+          test "$(git rev-parse HEAD^{tree})" = "$TREE"
+          git push origin HEAD:refs/heads/feat/omp-provider-signin
